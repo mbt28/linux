@@ -82,6 +82,20 @@ static int sun4i_tcon_get_pixel_depth(const struct drm_encoder *encoder)
 	return -EINVAL;
 }
 
+static bool sun4i_tcon_is_jeida(const struct drm_encoder *encoder)
+{
+	struct drm_connector *connector;
+	struct drm_display_info *info;
+
+	connector = sun4i_tcon_get_connector(encoder);
+	if (!connector)
+		return false;
+
+	info = &connector->display_info;
+	return info->num_bus_formats == 1 &&
+	       info->bus_formats[0] == MEDIA_BUS_FMT_RGB888_1X7X4_JEIDA;
+}
+
 static void sun4i_tcon_channel_set_status(struct sun4i_tcon *tcon, int channel,
 					  bool enabled)
 {
@@ -174,35 +188,51 @@ static void sun6i_tcon_setup_lvds_phy(struct sun4i_tcon *tcon,
 static void sun20i_tcon_setup_lvds_dphy(struct sun4i_tcon *tcon,
 					const struct drm_encoder *encoder)
 {
-	union phy_configure_opts opts = { };
+	struct device *dev = tcon->dev;
+	int ret;
 
-	if (!tcon->quirks->has_combo_dphy || !tcon->dphy)
+	if (!tcon->quirks->has_combo_dphy || !tcon->dphy || tcon->dphy_on)
 		return;
 
-	if (phy_init(tcon->dphy))
+	ret = phy_init(tcon->dphy);
+	if (ret) {
+		dev_err(dev, "Couldn't init the combo D-PHY: %d\n", ret);
 		return;
+	}
 
-	if (phy_set_mode(tcon->dphy, PHY_MODE_LVDS))
-		return;
+	/*
+	 * No phy_configure() here: the D-PHY's configure op validates MIPI
+	 * D-PHY timings, which LVDS mode doesn't use (an all-zero config
+	 * divides by the zero HS clock rate and is then rejected).
+	 */
+	ret = phy_set_mode(tcon->dphy, PHY_MODE_LVDS);
+	if (ret) {
+		dev_err(dev, "Couldn't set the combo D-PHY to LVDS: %d\n", ret);
+		goto err_exit;
+	}
 
-	if (phy_configure(tcon->dphy, &opts))
-		return;
+	ret = phy_power_on(tcon->dphy);
+	if (ret) {
+		dev_err(dev, "Couldn't power on the combo D-PHY: %d\n", ret);
+		goto err_exit;
+	}
 
-	if (phy_power_on(tcon->dphy))
-		return;
+	tcon->dphy_on = true;
+	return;
+
+err_exit:
+	phy_exit(tcon->dphy);
 }
 
 static void sun20i_tcon_teardown_lvds_dphy(struct sun4i_tcon *tcon,
 					  const struct drm_encoder *encoder)
 {
-	if (!tcon->quirks->has_combo_dphy || !tcon->dphy)
+	if (!tcon->quirks->has_combo_dphy || !tcon->dphy || !tcon->dphy_on)
 		return;
 
-	if (phy_power_off(tcon->dphy))
-		return;
-
-	if (phy_exit(tcon->dphy))
-		return;
+	phy_power_off(tcon->dphy);
+	phy_exit(tcon->dphy);
+	tcon->dphy_on = false;
 }
 
 static void sun4i_tcon_lvds_set_status(struct sun4i_tcon *tcon,
@@ -518,6 +548,10 @@ static void sun4i_tcon0_mode_set_lvds(struct sun4i_tcon *tcon,
 		reg |= SUN4I_TCON0_LVDS_IF_BITWIDTH_24BITS;
 	else
 		reg |= SUN4I_TCON0_LVDS_IF_BITWIDTH_18BITS;
+
+	/* 24-bit JEIDA puts the MSBs on the first three pairs; NS (VESA) doesn't */
+	if (sun4i_tcon_is_jeida(encoder))
+		reg |= SUN4I_TCON0_LVDS_IF_MODE_JEIDA;
 
 	regmap_write(tcon->regs, SUN4I_TCON0_LVDS_IF_REG, reg);
 
@@ -1286,12 +1320,18 @@ static int sun4i_tcon_bind(struct device *dev, struct device *master,
 	}
 
 	if (tcon->quirks->has_combo_dphy) {
-		tcon->dphy = devm_phy_get(dev, "combo-phy");
+		/*
+		 * Optional: device trees from before LVDS support have no
+		 * "phys" here, and RGB output doesn't need the D-PHY.
+		 */
+		tcon->dphy = devm_phy_optional_get(dev, "combo-phy");
 		if (IS_ERR(tcon->dphy)) {
-			dev_err(dev, "Couldn't get the combo D-PHY\n");
-			ret = PTR_ERR(tcon->dphy);
+			ret = dev_err_probe(dev, PTR_ERR(tcon->dphy),
+					    "Couldn't get the combo D-PHY\n");
 			goto err_free_dclk;
 		}
+		if (!tcon->dphy)
+			can_lvds = false;
 	}
 
 	if (tcon->quirks->has_channel_0) {

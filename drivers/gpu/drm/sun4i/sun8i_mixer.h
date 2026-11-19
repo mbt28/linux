@@ -261,6 +261,15 @@ struct sun8i_mixer {
 	/* blender works on YCbCr, for the TV encoder (DE2 only) */
 	bool				output_yuv;
 
+	/*
+	 * This mixer always feeds a YCbCr sink (DT allwinner,yuv-output):
+	 * its VI layer is the primary plane (the channel converter turns
+	 * any format into YCbCr), and its UI layers, which have no
+	 * converter, take only packed YCbCr (AYUV, XYUV8888), which they
+	 * pass through to the blender as they are.
+	 */
+	bool				yuv_planes;
+
 	/* live_regs: the registers and the write queue (see the cfg) */
 	void __iomem			*base;
 	spinlock_t			wq_lock;
@@ -290,6 +299,8 @@ struct sun8i_layer {
 	struct sun8i_vi_park		*park;
 	/* the other plane in the same UI channel (layers 0 and 1) */
 	struct sun8i_layer		*pair;
+	/* a UI layer of a mixer with yuv_planes: packed YCbCr only */
+	bool				yuv_only;
 	/*
 	 * The VI scaler and colour conversion setups last written, so an
 	 * update that changes neither (a new video frame) does not write
@@ -324,7 +335,7 @@ engine_to_sun8i_mixer(struct sunxi_engine *engine)
 /*
  * The output scans twice the lines of the mode user space set: the
  * D1/T113 TV encoder's 240p and 288p, which the TCON runs as 480 and 576
- * lines and the encoder keeps one of each pair. The VI layers are
+ * lines and the encoder keeps one of each pair. The layers are
  * line-doubled then.
  */
 static inline bool sun8i_mixer_line_double(const struct drm_crtc_state *state)

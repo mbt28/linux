@@ -40,6 +40,13 @@ properties:
       - const: bus
       - const: mod
 
+  allwinner,yuv-output:
+    type: boolean
+    description:
+      The mixer always feeds a YCbCr sink, the TV encoder. Its VI layer is
+      then the primary plane, and its UI layers, which cannot convert RGB,
+      take packed YCbCr only (AYUV, XYUV8888).
+
   iommus:
     maxItems: 1
 

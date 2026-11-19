@@ -54,7 +54,8 @@ struct sun8i_layer *sun8i_ui_layer_init_one(struct drm_device *drm,
 					    struct regmap *regs,
 					    int index, int phy_index,
 					    int plane_cnt,
-					    const struct sun8i_layer_cfg *cfg);
+					    const struct sun8i_layer_cfg *cfg,
+					    bool yuv_only);
 struct sun8i_layer *sun8i_ui_layer_init_pair(struct drm_device *drm,
 					     struct sun8i_layer *first,
 					     int plane_cnt);

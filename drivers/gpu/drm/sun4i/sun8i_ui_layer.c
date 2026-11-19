@@ -60,6 +60,7 @@ static void sun8i_ui_layer_update_coord(struct sun8i_layer *layer,
 					struct drm_plane *plane)
 {
 	struct drm_plane_state *state = plane->state;
+	bool line_double = sun8i_mixer_line_double(state->crtc->state);
 	u32 src_w, src_h, dst_w, dst_h;
 	u32 outsize, insize;
 	u32 hphase, vphase;
@@ -74,6 +75,13 @@ static void sun8i_ui_layer_update_coord(struct sun8i_layer *layer,
 	src_h = drm_rect_height(&state->src) >> 16;
 	dst_w = drm_rect_width(&state->dst);
 	dst_h = drm_rect_height(&state->dst);
+
+	/*
+	 * Line doubling (sun8i_mixer_line_double()): scale the layer to twice
+	 * its height, as the VI layers; the mixer doubles its position.
+	 */
+	if (line_double)
+		dst_h *= 2;
 
 	hphase = state->src.x1 & 0xffff;
 	vphase = state->src.y1 & 0xffff;
@@ -104,7 +112,8 @@ static void sun8i_ui_layer_update_coord(struct sun8i_layer *layer,
 		DRM_DEBUG_DRIVER("HW scaling is enabled\n");
 
 		hscale = state->src_w / state->crtc_w;
-		vscale = state->src_h / state->crtc_h;
+		vscale = state->src_h / (line_double ? 2 * state->crtc_h :
+					 state->crtc_h);
 
 		if (layer->cfg->de_type == SUN8I_MIXER_DE33) {
 			sun8i_vi_scaler_setup(layer, src_w, src_h, dst_w, dst_h,
@@ -180,7 +189,9 @@ static int sun8i_ui_pair_check(struct sun8i_layer *layer,
 	    !other->fb)
 		return 0;
 
-	if (sun8i_ui_scaled(new_state) || sun8i_ui_scaled(other)) {
+	/* line doubling scales the channel too */
+	if (sun8i_ui_scaled(new_state) || sun8i_ui_scaled(other) ||
+	    sun8i_mixer_line_double(crtc_state)) {
 		DRM_DEBUG_DRIVER("No scaling with both UI channel planes on\n");
 		return -EINVAL;
 	}
@@ -217,7 +228,7 @@ static int sun8i_ui_layer_atomic_check(struct drm_plane *plane,
 
 	fmt = new_plane_state->fb->format;
 	ret = sun8i_mixer_drm_format_to_hw(fmt->format, &hw_fmt);
-	if (ret || fmt->is_yuv) {
+	if (ret || fmt->is_yuv != layer->yuv_only) {
 		DRM_DEBUG_DRIVER("Invalid plane format\n");
 		return -EINVAL;
 	}
@@ -295,6 +306,24 @@ static const u32 sun8i_ui_layer_formats[] = {
 	DRM_FORMAT_XRGB8888,
 };
 
+/* UI layers of a mixer with yuv_planes: packed YCbCr only */
+static const u32 sun8i_ui_layer_yuv_formats[] = {
+	DRM_FORMAT_AYUV,
+	DRM_FORMAT_XYUV8888,
+};
+
+static const u32 *sun8i_ui_layer_formats_for(struct sun8i_layer *layer)
+{
+	return layer->yuv_only ? sun8i_ui_layer_yuv_formats :
+				 sun8i_ui_layer_formats;
+}
+
+static unsigned int sun8i_ui_layer_format_count(struct sun8i_layer *layer)
+{
+	return layer->yuv_only ? ARRAY_SIZE(sun8i_ui_layer_yuv_formats) :
+				 ARRAY_SIZE(sun8i_ui_layer_formats);
+}
+
 static const uint64_t sun8i_layer_modifiers[] = {
 	DRM_FORMAT_MOD_LINEAR,
 	DRM_FORMAT_MOD_INVALID
@@ -305,7 +334,8 @@ struct sun8i_layer *sun8i_ui_layer_init_one(struct drm_device *drm,
 					    struct regmap *regs,
 					    int index, int phy_index,
 					    int plane_cnt,
-					    const struct sun8i_layer_cfg *cfg)
+					    const struct sun8i_layer_cfg *cfg,
+					    bool yuv_only)
 {
 	struct sun8i_layer *layer;
 	int ret;
@@ -320,12 +350,13 @@ struct sun8i_layer *sun8i_ui_layer_init_one(struct drm_device *drm,
 	layer->overlay = 0;
 	layer->regs = regs;
 	layer->cfg = cfg;
+	layer->yuv_only = yuv_only;
 
 	/* possible crtcs are set later */
 	ret = drm_universal_plane_init(drm, &layer->plane, 0,
 				       &sun8i_ui_layer_funcs,
-				       sun8i_ui_layer_formats,
-				       ARRAY_SIZE(sun8i_ui_layer_formats),
+				       sun8i_ui_layer_formats_for(layer),
+				       sun8i_ui_layer_format_count(layer),
 				       sun8i_layer_modifiers, type, NULL);
 	if (ret) {
 		dev_err(drm->dev, "Couldn't initialize layer\n");
@@ -374,12 +405,13 @@ struct sun8i_layer *sun8i_ui_layer_init_pair(struct drm_device *drm,
 	layer->overlay = 1;
 	layer->regs = first->regs;
 	layer->cfg = first->cfg;
+	layer->yuv_only = first->yuv_only;
 
 	/* possible crtcs are set later */
 	ret = drm_universal_plane_init(drm, &layer->plane, 0,
 				       &sun8i_ui_layer_funcs,
-				       sun8i_ui_layer_formats,
-				       ARRAY_SIZE(sun8i_ui_layer_formats),
+				       sun8i_ui_layer_formats_for(layer),
+				       sun8i_ui_layer_format_count(layer),
 				       sun8i_layer_modifiers,
 				       DRM_PLANE_TYPE_OVERLAY, NULL);
 	if (ret) {

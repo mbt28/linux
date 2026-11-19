@@ -59,6 +59,19 @@ static const struct de2_fmt_info de2_formats[] = {
 		.de2_fmt = SUN8I_MIXER_FBFMT_XRGB8888,
 	},
 	{
+		/*
+		 * Packed YCbCr for UI layers of a mixer with yuv_planes:
+		 * A:Y:Cb:Cr is laid out like A:R:G:B and goes through
+		 * untouched, Y in the R slot, as the TV encoder reads it.
+		 */
+		.drm_fmt = DRM_FORMAT_AYUV,
+		.de2_fmt = SUN8I_MIXER_FBFMT_ARGB8888,
+	},
+	{
+		.drm_fmt = DRM_FORMAT_XYUV8888,
+		.de2_fmt = SUN8I_MIXER_FBFMT_XRGB8888,
+	},
+	{
 		.drm_fmt = DRM_FORMAT_XBGR8888,
 		.de2_fmt = SUN8I_MIXER_FBFMT_XBGR8888,
 	},
@@ -399,9 +412,8 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 		struct sun8i_layer *layer = units[pipe].layer;
 		struct drm_rect *r = &units[pipe].r;
 
-		/* the VI layers are line-doubled (sun8i_mixer_line_double()) */
-		if (layer->type == SUN8I_LAYER_TYPE_VI &&
-		    sun8i_mixer_line_double(crtc->state)) {
+		/* the layers are line-doubled (sun8i_mixer_line_double()) */
+		if (sun8i_mixer_line_double(crtc->state)) {
 			r->y1 *= 2;
 			r->y2 *= 2;
 		}
@@ -482,7 +494,8 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 	for (i = 0; i < mixer->cfg->vi_num; i++) {
 		struct sun8i_layer *layer;
 
-		if (i == 0 && !mixer->cfg->ui_num)
+		/* with yuv_planes, the VI layer converts RGB: it is primary */
+		if (i == 0 && (!mixer->cfg->ui_num || mixer->yuv_planes))
 			type = DRM_PLANE_TYPE_PRIMARY;
 		else
 			type = DRM_PLANE_TYPE_OVERLAY;
@@ -507,7 +520,7 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 		unsigned int index = mixer->cfg->vi_num + i;
 		struct sun8i_layer *layer;
 
-		if (i == 0)
+		if (i == 0 && !mixer->yuv_planes)
 			type = DRM_PLANE_TYPE_PRIMARY;
 		else
 			type = DRM_PLANE_TYPE_OVERLAY;
@@ -518,10 +531,12 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 
 		layer = sun8i_ui_layer_init_one(drm, type, mixer->engine.regs,
 						index, phy_index, plane_cnt,
-						&mixer->cfg->lay_cfg);
+						&mixer->cfg->lay_cfg,
+						mixer->yuv_planes);
 		if (IS_ERR(layer)) {
 			dev_err(drm->dev, "Couldn't initialize %s plane\n",
-				i ? "overlay" : "primary");
+				type == DRM_PLANE_TYPE_PRIMARY ? "primary" :
+								 "overlay");
 			return ERR_CAST(layer);
 		}
 
@@ -906,6 +921,11 @@ static int sun8i_mixer_bind(struct device *dev, struct device *master,
 	mixer->cfg = of_device_get_match_data(dev);
 	if (!mixer->cfg)
 		return -EINVAL;
+
+	mixer->yuv_planes = mixer->cfg->de_type < SUN8I_MIXER_DE3 &&
+			    mixer->cfg->vi_num &&
+			    of_property_read_bool(dev->of_node,
+						  "allwinner,yuv-output");
 
 	regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(regs))

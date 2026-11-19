@@ -97,6 +97,44 @@ int sun8i_tcon_top_set_hdmi_src(struct device *dev, int tcon)
 }
 EXPORT_SYMBOL(sun8i_tcon_top_set_hdmi_src);
 
+/*
+ * Each TCON TV channel clock comes from its CCU clock or, for composite
+ * output, from the TV encoder, which then sets the pixel rate.
+ */
+int sun8i_tcon_top_set_tv_clk_src(struct device *dev, int tcon, bool tve)
+{
+	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
+	unsigned long flags;
+	u32 bit, val;
+
+	if (!sun8i_tcon_top_node_is_tcon_top(dev->of_node)) {
+		dev_err(dev, "Device is not TCON TOP!\n");
+		return -EINVAL;
+	}
+
+	if (tcon < 2 || tcon > 3) {
+		dev_err(dev, "TCON index must be 2 or 3!\n");
+		return -EINVAL;
+	}
+
+	bit = tcon == 2 ? TCON_TOP_TCON_TV0_CLK_SRC_TVE :
+			  TCON_TOP_TCON_TV1_CLK_SRC_TVE;
+
+	spin_lock_irqsave(&tcon_top->reg_lock, flags);
+
+	val = readl(tcon_top->regs + TCON_TOP_TCON_TV_SETUP_REG);
+	if (tve)
+		val |= bit;
+	else
+		val &= ~bit;
+	writel(val, tcon_top->regs + TCON_TOP_TCON_TV_SETUP_REG);
+
+	spin_unlock_irqrestore(&tcon_top->reg_lock, flags);
+
+	return 0;
+}
+EXPORT_SYMBOL(sun8i_tcon_top_set_tv_clk_src);
+
 int sun8i_tcon_top_de_config(struct device *dev, int mixer, int tcon)
 {
 	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
@@ -236,11 +274,10 @@ static int sun8i_tcon_top_init(struct device *dev)
 
 	/*
 	 * TCON TOP has two muxes, which select parent clock for each TCON TV
-	 * channel clock. Parent could be either TCON TV or TVE clock. For now
-	 * we leave this fixed to TCON TV, since TVE driver for R40 is not yet
-	 * implemented. Once it is, graph needs to be traversed to determine
-	 * if TVE is active on each TCON TV. If it is, mux should be switched
-	 * to TVE clock parent.
+	 * channel clock. Parent could be either TCON TV or TVE clock. The
+	 * gates below model the TCON TV parent; for a TV encoder output,
+	 * sun8i_tcon_top_set_tv_clk_src() switches the mux to the TVE, and
+	 * the TCON then leaves the clock rate alone.
 	 */
 	i = 0;
 	clk_data->hws[CLK_TCON_TOP_TV0] =

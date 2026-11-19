@@ -10,6 +10,8 @@
 #include <linux/spinlock.h>
 
 #define TCON_TOP_TCON_TV_SETUP_REG	0x00
+#define TCON_TOP_TCON_TV0_CLK_SRC_TVE		BIT(0)
+#define TCON_TOP_TCON_TV1_CLK_SRC_TVE		BIT(4)
 
 #define TCON_TOP_PORT_SEL_REG		0x1C
 #define TCON_TOP_PORT_DE0_MSK			GENMASK(1, 0)
@@ -45,6 +47,7 @@ struct sun8i_tcon_top {
 extern const struct of_device_id sun8i_tcon_top_of_table[];
 
 int sun8i_tcon_top_set_hdmi_src(struct device *dev, int tcon);
+int sun8i_tcon_top_set_tv_clk_src(struct device *dev, int tcon, bool tve);
 int sun8i_tcon_top_de_config(struct device *dev, int mixer, int tcon);
 
 #endif /* _SUN8I_TCON_TOP_H_ */

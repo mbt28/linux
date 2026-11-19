@@ -3,11 +3,13 @@
  * Copyright (C) Jernej Skrabec <jernej.skrabec@siol.net>
  */
 
+#include <drm/drm_crtc.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_plane.h>
 #include <drm/drm_print.h>
 
+#include "sun4i_crtc.h"
 #include "sun8i_csc.h"
 #include "sun8i_mixer.h"
 
@@ -116,16 +118,65 @@ static const u32 yuv2rgb_de3[2][3][12] = {
 	},
 };
 
+/*
+ * YCbCr output for the TV encoder: BT.601 limited range, same layout as
+ * yuv2rgb (rows Y, Cb, Cr). RGB in: Allwinner's matrix for CVBS, with its
+ * rounding (+0x200) in the constants.
+ */
+static const u32 rgb2yuv_bt601[12] = {
+	0x00000107, 0x00000204, 0x00000064, 0x00004200,
+	0xFFFFFF68, 0xFFFFFED6, 0x000001C2, 0x00020200,
+	0x000001C2, 0xFFFFFE87, 0xFFFFFFB7, 0x00020200,
+};
+
+/* YCbCr in: identity, or full range scaled down to limited range */
+static const u32 yuv2yuv[2][12] = {
+	[DRM_COLOR_YCBCR_LIMITED_RANGE] = {
+		0x00000400, 0x00000000, 0x00000000, 0x00000000,
+		0x00000000, 0x00000400, 0x00000000, 0x00000000,
+		0x00000000, 0x00000000, 0x00000400, 0x00000000,
+	},
+	[DRM_COLOR_YCBCR_FULL_RANGE] = {
+		0x0000036F, 0x00000000, 0x00000000, 0x00004000,
+		0x00000000, 0x00000384, 0x00000000, 0x00003E3E,
+		0x00000000, 0x00000000, 0x00000384, 0x00003E3E,
+	},
+};
+
+/*
+ * Write a table in YUV/RGB column order. With swap_uv the table's U and V
+ * columns go to the CSC's second and third inputs the other way round,
+ * for YVU formats, which feed V before U.
+ */
+static void sun8i_csc_write_table(struct regmap *map, u32 base,
+				  const u32 *table, bool swap_uv)
+{
+	u32 base_reg;
+	int i;
+
+	if (!swap_uv) {
+		regmap_bulk_write(map, SUN8I_CSC_COEFF(base, 0), table, 12);
+		return;
+	}
+
+	for (i = 0; i < 12; i++) {
+		if ((i & 3) == 1)
+			base_reg = SUN8I_CSC_COEFF(base, i + 1);
+		else if ((i & 3) == 2)
+			base_reg = SUN8I_CSC_COEFF(base, i - 1);
+		else
+			base_reg = SUN8I_CSC_COEFF(base, i);
+		regmap_write(map, base_reg, table[i]);
+	}
+}
+
 static void sun8i_csc_setup(struct regmap *map, u32 base,
 			    enum sun8i_csc_mode mode,
 			    enum drm_color_encoding encoding,
 			    enum drm_color_range range)
 {
-	u32 base_reg, val;
-	const u32 *table;
-	int i;
-
-	table = yuv2rgb[range][encoding];
+	const u32 *table = yuv2rgb[range][encoding];
+	u32 val;
 
 	switch (mode) {
 	case SUN8I_CSC_MODE_OFF:
@@ -133,20 +184,11 @@ static void sun8i_csc_setup(struct regmap *map, u32 base,
 		break;
 	case SUN8I_CSC_MODE_YUV2RGB:
 		val = SUN8I_CSC_CTRL_EN;
-		base_reg = SUN8I_CSC_COEFF(base, 0);
-		regmap_bulk_write(map, base_reg, table, 12);
+		sun8i_csc_write_table(map, base, table, false);
 		break;
 	case SUN8I_CSC_MODE_YVU2RGB:
 		val = SUN8I_CSC_CTRL_EN;
-		for (i = 0; i < 12; i++) {
-			if ((i & 3) == 1)
-				base_reg = SUN8I_CSC_COEFF(base, i + 1);
-			else if ((i & 3) == 2)
-				base_reg = SUN8I_CSC_COEFF(base, i - 1);
-			else
-				base_reg = SUN8I_CSC_COEFF(base, i);
-			regmap_write(map, base_reg, table[i]);
-		}
+		sun8i_csc_write_table(map, base, table, true);
 		break;
 	default:
 		val = 0;
@@ -227,6 +269,38 @@ static u32 sun8i_csc_get_mode(struct drm_plane_state *state)
 	}
 }
 
+/*
+ * Whether the layer's mixer blends YCbCr, for the TV encoder (see
+ * sun8i_mixer_set_output_yuv()).
+ */
+static bool sun8i_csc_output_yuv(struct drm_plane_state *state)
+{
+	struct sun8i_mixer *mixer;
+
+	if (!state->crtc || !state->visible)
+		return false;
+
+	mixer = engine_to_sun8i_mixer(drm_crtc_to_sun4i_crtc(state->crtc)->engine);
+	return mixer->output_yuv;
+}
+
+/*
+ * A channel CSC for YCbCr output: always on. RGB is converted, YUV is
+ * passed through (in U, V order) and scaled to limited range if needed.
+ */
+static void sun8i_csc_setup_yuv_output(struct regmap *map, u32 base,
+				       enum sun8i_csc_mode mode,
+				       enum drm_color_range range)
+{
+	if (mode == SUN8I_CSC_MODE_OFF)
+		sun8i_csc_write_table(map, base, rgb2yuv_bt601, false);
+	else
+		sun8i_csc_write_table(map, base, yuv2yuv[range],
+				      mode == SUN8I_CSC_MODE_YVU2RGB);
+
+	regmap_write(map, SUN8I_CSC_CTRL(base), SUN8I_CSC_CTRL_EN);
+}
+
 void sun8i_csc_config(struct sun8i_layer *layer,
 		      struct drm_plane_state *state)
 {
@@ -241,6 +315,14 @@ void sun8i_csc_config(struct sun8i_layer *layer,
 	}
 
 	base = ccsc_base[layer->cfg->ccsc][layer->channel];
+
+	/* the mixer feeds the TV encoder (DE2 only, as the DE3 left above) */
+	if (sun8i_csc_output_yuv(state)) {
+		sun8i_csc_setup_yuv_output(layer->regs, base, mode,
+					   state->color_range);
+		layer->csc_valid = false;
+		return;
+	}
 
 	/* unchanged and still on (see struct sun8i_layer): nothing to write */
 	if (mode != SUN8I_CSC_MODE_OFF) {

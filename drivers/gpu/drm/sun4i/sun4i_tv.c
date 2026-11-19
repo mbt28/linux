@@ -479,6 +479,7 @@ static void sun4i_tv_disable(struct drm_encoder *encoder,
 
 static void sun20i_d1_tv_enable(struct sun4i_tv *tv,
 				const struct tv_mode *tv_mode,
+				const struct drm_display_mode *timing,
 				struct sun4i_crtc *crtc)
 {
 	bool pal = tv_mode->tv_mode == DRM_MODE_TV_MODE_PAL;
@@ -487,6 +488,10 @@ static void sun20i_d1_tv_enable(struct sun4i_tv *tv,
 			       pal ? sun20i_d1_tve_pal : sun20i_d1_tve_ntsc,
 			       pal ? ARRAY_SIZE(sun20i_d1_tve_pal) :
 				     ARRAY_SIZE(sun20i_d1_tve_ntsc));
+
+	/* lines per frame: 525/625 interlaced, 524/624 for 240p/288p */
+	regmap_update_bits(tv->regs, SUN4I_TVE_LINE_REG, GENMASK(10, 0),
+			   SUN4I_TVE_LINE_NUMBER(timing->vtotal));
 
 	/* the encoder takes YCbCr: the mixer converts on its way out */
 	sunxi_engine_apply_color_correction(crtc->engine);
@@ -524,7 +529,8 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 	DRM_DEBUG_DRIVER("Enabling the TV Output\n");
 
 	if (tv->quirks->has_top) {
-		sun20i_d1_tv_enable(tv, tv_mode, crtc);
+		sun20i_d1_tv_enable(tv, tv_mode, &crtc_state->adjusted_mode,
+				    crtc);
 		return;
 	}
 
@@ -652,6 +658,7 @@ static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
 {
 	struct sun4i_tv *tv = drm_encoder_to_sun4i_tv(encoder);
 	const struct drm_display_mode *tv_timing;
+	bool progressive;
 
 	/* no standard of that name with the mode's lines */
 	if (!sun4i_tv_find_tv_by_mode(conn_state->tv.mode, &crtc_state->mode))
@@ -660,15 +667,30 @@ static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
 	if (!tv->quirks->has_top)
 		return 0;
 
+	if (conn_state->tv.mode != DRM_MODE_TV_MODE_NTSC &&
+	    conn_state->tv.mode != DRM_MODE_TV_MODE_PAL)
+		return -EINVAL;
+
 	tv_timing = conn_state->tv.mode == DRM_MODE_TV_MODE_PAL ?
 		    &sun20i_d1_tv_pal_mode : &sun20i_d1_tv_ntsc_mode;
 
-	/* the register tables follow the TV mode: the lines must match */
-	if (crtc_state->mode.hdisplay != tv_timing->hdisplay ||
-	    crtc_state->mode.vdisplay != tv_timing->vdisplay)
+	/*
+	 * The register tables follow the TV mode: the lines must match,
+	 * interlaced (480i/576i) or half of them progressive (240p/288p).
+	 */
+	if (crtc_state->mode.hdisplay != tv_timing->hdisplay)
+		return -EINVAL;
+	if (crtc_state->mode.vdisplay == tv_timing->vdisplay)
+		progressive = false;
+	else if (2 * crtc_state->mode.vdisplay == tv_timing->vdisplay &&
+		 !(crtc_state->mode.flags & DRM_MODE_FLAG_INTERLACE))
+		progressive = true;
+	else
 		return -EINVAL;
 
 	drm_mode_copy(&crtc_state->adjusted_mode, tv_timing);
+	if (progressive)
+		crtc_state->adjusted_mode.vtotal--;
 	drm_mode_set_crtcinfo(&crtc_state->adjusted_mode, 0);
 
 	return 0;
@@ -922,7 +944,11 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 
 	drm_connector_attach_encoder(&tv->connector, &tv->encoder);
 
+	/* the D1/T113's register tables are NTSC's and PAL's only */
 	ret = drm_mode_create_tv_properties(drm,
+					    has_top ?
+					    BIT(DRM_MODE_TV_MODE_NTSC) |
+					    BIT(DRM_MODE_TV_MODE_PAL) :
 					    BIT(DRM_MODE_TV_MODE_NTSC) |
 					    BIT(DRM_MODE_TV_MODE_NTSC_443) |
 					    BIT(DRM_MODE_TV_MODE_PAL) |

@@ -75,6 +75,7 @@
 
 /* colors are always in AARRGGBB format */
 #define SUN8I_MIXER_BLEND_COLOR_BLACK		0xff000000
+#define SUN8I_MIXER_BLEND_COLOR_YUV_BLACK	0xff108080
 /* The following numbers are some still unknown magic numbers */
 #define SUN8I_MIXER_BLEND_MODE_DEF		0x03010301
 
@@ -255,6 +256,9 @@ struct sun8i_mixer {
 
 	struct regmap			*top_regs;
 	struct regmap			*disp_regs;
+
+	/* blender works on YCbCr, for the TV encoder (DE2 only) */
+	bool				output_yuv;
 
 	/* live_regs: the registers and the write queue (see the cfg) */
 	void __iomem			*base;

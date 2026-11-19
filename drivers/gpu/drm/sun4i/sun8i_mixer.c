@@ -696,12 +696,49 @@ static int sun8i_mixer_reg_write(void *ctx, unsigned int reg, unsigned int val)
 	return 0;
 }
 
+/*
+ * The TV encoder takes BT.601 limited-range YCbCr. The DE2 device CSC
+ * after the blender (0xb0000) is not there on the D1/T113 mixers: its
+ * registers read back as zero and RGB reaches the encoder unconverted.
+ * The VI channel CSCs, in front of the blender, convert each layer
+ * instead (sun8i_csc_config()); the blender then mixes YCbCr, so its
+ * background and fill colours become YCbCr black. UI channels have no
+ * CSC; the D1/T113 TV mixer has none.
+ */
+static void sun8i_mixer_set_output_yuv(struct sunxi_engine *engine, bool yuv)
+{
+	struct sun8i_mixer *mixer = engine_to_sun8i_mixer(engine);
+	struct regmap *regs = sun8i_blender_regmap(mixer);
+	u32 base = sun8i_blender_base(mixer);
+	u32 black = yuv ? SUN8I_MIXER_BLEND_COLOR_YUV_BLACK :
+			  SUN8I_MIXER_BLEND_COLOR_BLACK;
+
+	if (mixer->cfg->de_type != SUN8I_MIXER_DE2)
+		return;
+
+	mixer->output_yuv = yuv;
+	regmap_write(regs, SUN8I_MIXER_BLEND_BKCOLOR(base), black);
+	regmap_write(regs, SUN8I_MIXER_BLEND_ATTR_FCOLOR(base, 0), black);
+}
+
+static void sun8i_mixer_apply_color_correction(struct sunxi_engine *engine)
+{
+	sun8i_mixer_set_output_yuv(engine, true);
+}
+
+static void sun8i_mixer_disable_color_correction(struct sunxi_engine *engine)
+{
+	sun8i_mixer_set_output_yuv(engine, false);
+}
+
 static const struct sunxi_engine_ops sun8i_engine_ops = {
 	.atomic_begin	= sun8i_mixer_atomic_begin,
 	.vblank_quirk	= sun8i_mixer_vblank,
 	.commit		= sun8i_mixer_commit,
 	.layers_init	= sun8i_layers_init,
 	.mode_set	= sun8i_mixer_mode_set,
+	.apply_color_correction		= sun8i_mixer_apply_color_correction,
+	.disable_color_correction	= sun8i_mixer_disable_color_correction,
 };
 
 static const struct regmap_config sun8i_mixer_regmap_config = {

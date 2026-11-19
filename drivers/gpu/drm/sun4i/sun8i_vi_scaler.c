@@ -928,6 +928,24 @@ bool sun8i_vi_scaler_is_on(struct sun8i_layer *layer)
 		       SUN8I_SCALER_VSU_CTRL_COEFF_RDY);
 }
 
+/*
+ * Nearest-neighbour vertical filter for line doubling: every phase takes
+ * the centre tap alone, so at a 1:2 step output lines 2n and 2n + 1 are
+ * both source line n, exactly.
+ */
+void sun8i_vi_scaler_set_vnearest(struct sun8i_layer *layer)
+{
+	u32 base = sun8i_vi_scaler_base(layer);
+	int i;
+
+	for (i = 0; i < SUN8I_VI_SCALER_COEFF_COUNT; i++) {
+		regmap_write(layer->regs,
+			     SUN8I_SCALER_VSU_YVCOEFF(base, i), 0x00004000);
+		regmap_write(layer->regs,
+			     SUN8I_SCALER_VSU_CVCOEFF(base, i), 0x00004000);
+	}
+}
+
 void sun8i_vi_scaler_enable(struct sun8i_layer *layer, bool enable)
 {
 	u32 val, base;

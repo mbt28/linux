@@ -9,6 +9,7 @@
 #include <linux/clk.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
+#include <drm/drm_crtc.h>
 #include <drm/drm_plane.h>
 
 #include "sunxi_engine.h"
@@ -318,6 +319,17 @@ static inline struct sun8i_mixer *
 engine_to_sun8i_mixer(struct sunxi_engine *engine)
 {
 	return container_of(engine, struct sun8i_mixer, engine);
+}
+
+/*
+ * The output scans twice the lines of the mode user space set: the
+ * D1/T113 TV encoder's 240p and 288p, which the TCON runs as 480 and 576
+ * lines and the encoder keeps one of each pair. The VI layers are
+ * line-doubled then.
+ */
+static inline bool sun8i_mixer_line_double(const struct drm_crtc_state *state)
+{
+	return state && state->adjusted_mode.vdisplay == 2 * state->mode.vdisplay;
 }
 
 static inline u32

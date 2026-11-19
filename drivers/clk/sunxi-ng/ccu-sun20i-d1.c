@@ -767,12 +767,16 @@ static SUNXI_CCU_MP_HW_WITH_MUX_GATE(tcon_tv_clk, "tcon-tv", tcon_tve_parents, 0
 static SUNXI_CCU_GATE_HWS(bus_tcon_tv_clk, "bus-tcon-tv", psi_ahb_hws,
 			  0xb9c, BIT(0), 0);
 
+/*
+ * The TV encoder clock stays on the parent the device tree assigns (a PLL
+ * of its own): left free to reparent, it can land on a PLL an LCD retunes.
+ */
 static SUNXI_CCU_MP_HW_WITH_MUX_GATE(tve_clk, "tve", tcon_tve_parents, 0xbb0,
 				     0, 4,	/* M */
 				     8, 2,	/* P */
 				     24, 3,	/* mux */
 				     BIT(31),	/* gate */
-				     0);
+				     CLK_SET_RATE_NO_REPARENT);
 
 static SUNXI_CCU_GATE_HWS(bus_tve_top_clk, "bus-tve-top", psi_ahb_hws,
 			  0xbbc, BIT(0), 0);

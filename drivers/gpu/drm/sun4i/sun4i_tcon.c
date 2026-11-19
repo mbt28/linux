@@ -667,6 +667,7 @@ static void sun4i_tcon0_mode_set_rgb(struct sun4i_tcon *tcon,
 }
 
 static void sun4i_tcon1_mode_set(struct sun4i_tcon *tcon,
+				 const struct drm_encoder *encoder,
 				 const struct drm_display_mode *mode)
 {
 	unsigned int bp, hsync, vsync, vtotal;
@@ -675,8 +676,13 @@ static void sun4i_tcon1_mode_set(struct sun4i_tcon *tcon,
 
 	WARN_ON(!tcon->quirks->has_channel_1);
 
-	/* Configure the dot clock */
-	clk_set_rate(tcon->sclk1, mode->crtc_clock * 1000);
+	/*
+	 * Configure the dot clock, unless it comes from the TV encoder:
+	 * the rate request would only retune a PLL another output may use.
+	 */
+	if (!(tcon->quirks->tv_clk_from_tve &&
+	      encoder->encoder_type == DRM_MODE_ENCODER_TVDAC))
+		clk_set_rate(tcon->sclk1, mode->crtc_clock * 1000);
 
 	/* Adjust clock delay */
 	clk_delay = sun4i_tcon_get_clk_delay(mode, 1);
@@ -800,7 +806,7 @@ void sun4i_tcon_mode_set(struct sun4i_tcon *tcon,
 		break;
 	case DRM_MODE_ENCODER_TVDAC:
 	case DRM_MODE_ENCODER_TMDS:
-		sun4i_tcon1_mode_set(tcon, mode);
+		sun4i_tcon1_mode_set(tcon, encoder, mode);
 		sun4i_tcon_set_mux(tcon, 1, encoder);
 		break;
 	default:
@@ -1525,6 +1531,16 @@ static int sun8i_r40_tcon_tv_set_mux(struct sun4i_tcon *tcon,
 			goto out_put_device;
 	}
 
+	if (IS_ENABLED(CONFIG_DRM_SUN8I_TCON_TOP) &&
+	    tcon->quirks->tv_clk_from_tve) {
+		ret = sun8i_tcon_top_set_tv_clk_src(&pdev->dev, id,
+				encoder->encoder_type == DRM_MODE_ENCODER_TVDAC);
+		if (ret) {
+			put_device(&pdev->dev);
+			return ret;
+		}
+	}
+
 	if (IS_ENABLED(CONFIG_DRM_SUN8I_TCON_TOP)) {
 		ret = sun8i_tcon_top_de_config(&pdev->dev, tcon->id, id);
 		if (ret)
@@ -1607,6 +1623,7 @@ static const struct sun4i_tcon_quirks sun8i_a83t_tv_quirks = {
 static const struct sun4i_tcon_quirks sun8i_r40_tv_quirks = {
 	.has_channel_1		= true,
 	.polarity_in_ch0	= true,
+	.tv_clk_from_tve	= true,
 	.set_mux		= sun8i_r40_tcon_tv_set_mux,
 };
 

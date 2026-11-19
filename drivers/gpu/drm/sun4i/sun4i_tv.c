@@ -9,6 +9,7 @@
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/module.h>
+#include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
@@ -126,6 +127,31 @@
 
 #define SUN4I_TVE_WSS_DATA2_REG		0x244
 
+/*
+ * D1/T113 (and H616): the DAC moved out of the encoder into a TVE_TOP block
+ * that routes it and holds its enable, bias and calibration. The encoder's
+ * own register 0x000 lost the DAC map and gained the output upsampler.
+ */
+#define SUN20I_TVE_EN_CLK_GATE			BIT(31)
+#define SUN20I_TVE_EN_UPSAMPLE_216M		(3 << 20)
+
+#define SUN20I_TVE_TOP_DAC_MAP_REG	0x020
+#define SUN20I_TVE_TOP_DAC_MAP_TVE0		1
+#define SUN20I_TVE_TOP_DAC_CFG0_REG	0x028
+#define SUN20I_TVE_TOP_DAC_CFG0_CLK_INVERT	BIT(31)
+#define SUN20I_TVE_TOP_DAC_CFG0_CALI_IN(x)	(((x) & 0x3ff) << 16)
+#define SUN20I_TVE_TOP_DAC_CFG0_LOW_BIAS(x)	((x) << 12)
+#define SUN20I_TVE_TOP_DAC_CFG0_BIAS_EXT	BIT(9)
+#define SUN20I_TVE_TOP_DAC_CFG0_DAC_EN		BIT(0)
+#define SUN20I_TVE_TOP_DAC_CFG1_REG	0x02c
+#define SUN20I_TVE_TOP_DAC_CFG2_REG	0x030
+
+/* Allwinner's DAC calibration when the efuse holds none */
+#define SUN20I_TVE_DAC_CAL_DEFAULT	625
+
+/* The encoder runs at 216 MHz and feeds TCON TV a 27 MHz pixel clock */
+#define SUN20I_TVE_CLK_RATE		216000000
+
 struct color_gains {
 	u16	cb;
 	u16	cr;
@@ -177,6 +203,8 @@ struct sun4i_tv_quirks {
 	u32	comp_chroma_gain;
 	/* replaces pal_color_gains, if set */
 	const struct color_gains	*pal_color_gains;
+	/* TVE_TOP DAC block and Allwinner's register tables (D1/T113) */
+	bool			has_top;
 };
 
 struct sun4i_tv {
@@ -186,8 +214,12 @@ struct sun4i_tv {
 	const struct sun4i_tv_quirks	*quirks;
 
 	struct clk		*clk;
+	struct clk		*bus_clk;
+	struct clk		*top_clk;
 	struct regmap		*regs;
+	void __iomem		*top;
 	struct reset_control	*reset;
+	u32			dac_cal;
 
 	struct sun4i_drv	*drv;
 };
@@ -347,6 +379,51 @@ static const struct tv_mode tv_modes[] = {
 	},
 };
 
+/*
+ * Allwinner's D1/T113 encoder settings (BSP de_tve_sun8iw11.c, which the
+ * vendor kernel builds for sun8iw20), final values in the order written.
+ */
+static const struct reg_sequence sun20i_d1_tve_pal[] = {
+	{ 0x004, 0x07070001 }, { 0x008, 0x00000000 }, { 0x00c, 0x02004000 },
+	{ 0x010, 0x2a098acb }, { 0x018, 0x00000016 }, { 0x01c, 0x00160271 },
+	{ 0x020, 0x00fc00fc }, { 0x100, 0x00000000 }, { 0x104, 0x00000001 },
+	{ 0x108, 0x00000005 }, { 0x10c, 0x00002929 }, { 0x110, 0x00000000 },
+	{ 0x114, 0x0016447e }, { 0x118, 0x0000a8a8 }, { 0x11c, 0x001000fc },
+	{ 0x124, 0x000005a0 }, { 0x128, 0x00010000 }, { 0x12c, 0x00000101 },
+	{ 0x134, 0x00000000 }, { 0x138, 0x00000000 }, { 0x13c, 0x00000000 },
+	{ 0x3a0, 0x00030001 }, { 0x0f8, 0x00000200 }, { 0x120, 0x01e80320 },
+	{ 0x014, 0x00820020 }, { 0x130, 0x20050013 }, { 0x380, 0x00000300 },
+};
+
+static const struct reg_sequence sun20i_d1_tve_ntsc[] = {
+	{ 0x004, 0x07070000 }, { 0x008, 0x00000000 }, { 0x00c, 0x02004000 },
+	{ 0x010, 0x21f07c1f }, { 0x014, 0x00760020 }, { 0x018, 0x00000016 },
+	{ 0x01c, 0x0016020d }, { 0x020, 0x00f000f0 }, { 0x100, 0x00000001 },
+	{ 0x104, 0x00000000 }, { 0x108, 0x00000002 }, { 0x10c, 0x0000004f },
+	{ 0x110, 0x00000000 }, { 0x114, 0x0016447e }, { 0x118, 0x0000a0a0 },
+	{ 0x11c, 0x001000f0 }, { 0x124, 0x000005a0 }, { 0x128, 0x00000000 },
+	{ 0x12c, 0x00000101 }, { 0x134, 0x00000000 }, { 0x138, 0x00000000 },
+	{ 0x13c, 0x00000001 }, { 0x0f8, 0x00000200 }, { 0x120, 0x01e80320 },
+	{ 0x130, 0x20050364 }, { 0x380, 0x00000300 },
+};
+
+/*
+ * The D1/T113 encoder takes a progressive frame at 27 MHz (twice the line
+ * rate of the analog signal) and interlaces it itself. These are the
+ * vendor's TCON timings for it; userspace keeps seeing the 576i/480i mode.
+ */
+static const struct drm_display_mode sun20i_d1_tv_pal_mode = {
+	DRM_MODE("720x576", DRM_MODE_TYPE_DRIVER, 27000,
+		 720, 732, 796, 864, 0, 576, 581, 586, 625, 0,
+		 DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC),
+};
+
+static const struct drm_display_mode sun20i_d1_tv_ntsc_mode = {
+	DRM_MODE("720x480", DRM_MODE_TYPE_DRIVER, 27000,
+		 720, 736, 798, 858, 0, 480, 489, 495, 525, 0,
+		 DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC),
+};
+
 static inline struct sun4i_tv *
 drm_encoder_to_sun4i_tv(struct drm_encoder *encoder)
 {
@@ -382,11 +459,48 @@ static void sun4i_tv_disable(struct drm_encoder *encoder,
 
 	DRM_DEBUG_DRIVER("Disabling the TV Output\n");
 
+	if (tv->quirks->has_top) {
+		regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
+				   SUN20I_TVE_EN_CLK_GATE | SUN4I_TVE_EN_ENABLE,
+				   0);
+		writel(readl(tv->top + SUN20I_TVE_TOP_DAC_CFG0_REG) &
+		       ~SUN20I_TVE_TOP_DAC_CFG0_DAC_EN,
+		       tv->top + SUN20I_TVE_TOP_DAC_CFG0_REG);
+		sunxi_engine_disable_color_correction(crtc->engine);
+		return;
+	}
+
 	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
 			   SUN4I_TVE_EN_ENABLE,
 			   0);
 
 	sunxi_engine_disable_color_correction(crtc->engine);
+}
+
+static void sun20i_d1_tv_enable(struct sun4i_tv *tv,
+				const struct tv_mode *tv_mode,
+				struct sun4i_crtc *crtc)
+{
+	bool pal = tv_mode->tv_mode == DRM_MODE_TV_MODE_PAL;
+
+	regmap_multi_reg_write(tv->regs,
+			       pal ? sun20i_d1_tve_pal : sun20i_d1_tve_ntsc,
+			       pal ? ARRAY_SIZE(sun20i_d1_tve_pal) :
+				     ARRAY_SIZE(sun20i_d1_tve_ntsc));
+
+	/* the encoder takes YCbCr: the mixer converts on its way out */
+	sunxi_engine_apply_color_correction(crtc->engine);
+
+	writel(readl(tv->top + SUN20I_TVE_TOP_DAC_CFG0_REG) |
+	       SUN20I_TVE_TOP_DAC_CFG0_DAC_EN,
+	       tv->top + SUN20I_TVE_TOP_DAC_CFG0_REG);
+
+	/* 216 MHz upsampler, then the clock gate bit and the encoder */
+	regmap_write(tv->regs, SUN4I_TVE_EN_REG, SUN20I_TVE_EN_UPSAMPLE_216M);
+	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
+			   SUN20I_TVE_EN_CLK_GATE, SUN20I_TVE_EN_CLK_GATE);
+	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
+			   SUN4I_TVE_EN_ENABLE, SUN4I_TVE_EN_ENABLE);
 }
 
 static void sun4i_tv_enable(struct drm_encoder *encoder,
@@ -408,6 +522,11 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		color_gains = tv->quirks->pal_color_gains;
 
 	DRM_DEBUG_DRIVER("Enabling the TV Output\n");
+
+	if (tv->quirks->has_top) {
+		sun20i_d1_tv_enable(tv, tv_mode, crtc);
+		return;
+	}
 
 	/* Enable and map the DAC to the output */
 	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
@@ -531,9 +650,26 @@ static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
 				 struct drm_crtc_state *crtc_state,
 				 struct drm_connector_state *conn_state)
 {
+	struct sun4i_tv *tv = drm_encoder_to_sun4i_tv(encoder);
+	const struct drm_display_mode *tv_timing;
+
 	/* no standard of that name with the mode's lines */
 	if (!sun4i_tv_find_tv_by_mode(conn_state->tv.mode, &crtc_state->mode))
 		return -EINVAL;
+
+	if (!tv->quirks->has_top)
+		return 0;
+
+	tv_timing = conn_state->tv.mode == DRM_MODE_TV_MODE_PAL ?
+		    &sun20i_d1_tv_pal_mode : &sun20i_d1_tv_ntsc_mode;
+
+	/* the register tables follow the TV mode: the lines must match */
+	if (crtc_state->mode.hdisplay != tv_timing->hdisplay ||
+	    crtc_state->mode.vdisplay != tv_timing->vdisplay)
+		return -EINVAL;
+
+	drm_mode_copy(&crtc_state->adjusted_mode, tv_timing);
+	drm_mode_set_crtcinfo(&crtc_state->adjusted_mode, 0);
 
 	return 0;
 }
@@ -599,6 +735,35 @@ static const struct drm_connector_funcs sun4i_tv_comp_connector_funcs = {
 	.atomic_destroy_state	= drm_atomic_helper_connector_destroy_state,
 };
 
+/*
+ * The D1/T113 DAC can sense a load, but only once its detection pulses are
+ * set up, which is not done here: say "unknown" rather than "connected",
+ * so the fbdev console stays on the panel unless video=Composite-1:e asks
+ * for the TV as well.
+ */
+static enum drm_connector_status
+sun20i_d1_tv_comp_detect(struct drm_connector *connector, bool force)
+{
+	return connector_status_unknown;
+}
+
+static const struct drm_connector_funcs sun20i_d1_tv_comp_connector_funcs = {
+	.detect			= sun20i_d1_tv_comp_detect,
+	.fill_modes		= drm_helper_probe_single_connector_modes,
+	.destroy		= drm_connector_cleanup,
+	.reset			= sun4i_tv_connector_reset,
+	.atomic_duplicate_state	= drm_atomic_helper_connector_duplicate_state,
+	.atomic_destroy_state	= drm_atomic_helper_connector_destroy_state,
+};
+
+static const struct regmap_config sun20i_d1_tv_regmap_config = {
+	.reg_bits	= 32,
+	.val_bits	= 32,
+	.reg_stride	= 4,
+	.max_register	= 0x3fc,
+	.name		= "tv-encoder",
+};
+
 static const struct regmap_config sun4i_tv_regmap_config = {
 	.reg_bits	= 32,
 	.val_bits	= 32,
@@ -607,22 +772,71 @@ static const struct regmap_config sun4i_tv_regmap_config = {
 	.name		= "tv-encoder",
 };
 
+static int sun20i_d1_tv_clocks_init(struct device *dev, struct sun4i_tv *tv)
+{
+	int ret;
+
+	tv->bus_clk = devm_clk_get_enabled(dev, "bus");
+	if (IS_ERR(tv->bus_clk))
+		return dev_err_probe(dev, PTR_ERR(tv->bus_clk),
+				     "Couldn't get the bus clock\n");
+
+	tv->top_clk = devm_clk_get_enabled(dev, "top");
+	if (IS_ERR(tv->top_clk))
+		return dev_err_probe(dev, PTR_ERR(tv->top_clk),
+				     "Couldn't get the TVE_TOP bus clock\n");
+
+	tv->clk = devm_clk_get(dev, "mod");
+	if (IS_ERR(tv->clk))
+		return dev_err_probe(dev, PTR_ERR(tv->clk),
+				     "Couldn't get the TV encoder clock\n");
+
+	/*
+	 * TCON TV takes its pixel clock from the encoder, so the encoder
+	 * clock runs as long as we are bound, and nobody else may move it.
+	 */
+	ret = clk_set_rate_exclusive(tv->clk, SUN20I_TVE_CLK_RATE);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Couldn't set the TV encoder clock\n");
+
+	if (clk_get_rate(tv->clk) != SUN20I_TVE_CLK_RATE)
+		dev_warn(dev, "TV encoder clock at %lu Hz, wants %u\n",
+			 clk_get_rate(tv->clk), SUN20I_TVE_CLK_RATE);
+
+	ret = clk_prepare_enable(tv->clk);
+	if (ret)
+		clk_rate_exclusive_put(tv->clk);
+
+	return ret;
+}
+
+static void sun20i_d1_tv_top_init(struct sun4i_tv *tv)
+{
+	/* DAC0 from TVE0, Allwinner's analog trim, the calibration, DAC off */
+	writel(SUN20I_TVE_TOP_DAC_MAP_TVE0,
+	       tv->top + SUN20I_TVE_TOP_DAC_MAP_REG);
+	writel(0x23a, tv->top + SUN20I_TVE_TOP_DAC_CFG1_REG);
+	writel(0x10, tv->top + SUN20I_TVE_TOP_DAC_CFG2_REG);
+	writel(SUN20I_TVE_TOP_DAC_CFG0_CLK_INVERT |
+	       SUN20I_TVE_TOP_DAC_CFG0_CALI_IN(tv->dac_cal) |
+	       SUN20I_TVE_TOP_DAC_CFG0_LOW_BIAS(4) |
+	       SUN20I_TVE_TOP_DAC_CFG0_BIAS_EXT,
+	       tv->top + SUN20I_TVE_TOP_DAC_CFG0_REG);
+}
+
 static int sun4i_tv_bind(struct device *dev, struct device *master,
 			 void *data)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct drm_device *drm = data;
 	struct sun4i_drv *drv = drm->dev_private;
-	struct sun4i_tv *tv;
+	struct sun4i_tv *tv = dev_get_drvdata(dev);
+	bool has_top = tv->quirks->has_top;
 	void __iomem *regs;
 	int ret;
 
-	tv = devm_kzalloc_obj(dev, *tv);
-	if (!tv)
-		return -ENOMEM;
 	tv->drv = drv;
-	tv->quirks = of_device_get_match_data(dev);
-	dev_set_drvdata(dev, tv);
 
 	regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(regs)) {
@@ -631,13 +845,25 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 	}
 
 	tv->regs = devm_regmap_init_mmio(dev, regs,
-					 &sun4i_tv_regmap_config);
+					 has_top ? &sun20i_d1_tv_regmap_config :
+						   &sun4i_tv_regmap_config);
 	if (IS_ERR(tv->regs)) {
 		dev_err(dev, "Couldn't create the TV encoder regmap\n");
 		return PTR_ERR(tv->regs);
 	}
 
-	tv->reset = devm_reset_control_get(dev, NULL);
+	if (has_top) {
+		tv->top = devm_platform_ioremap_resource(pdev, 1);
+		if (IS_ERR(tv->top)) {
+			dev_err(dev, "Couldn't map the TVE_TOP registers\n");
+			return PTR_ERR(tv->top);
+		}
+
+		/* the encoder and its TVE_TOP each have a reset line */
+		tv->reset = devm_reset_control_array_get_exclusive(dev);
+	} else {
+		tv->reset = devm_reset_control_get(dev, NULL);
+	}
 	if (IS_ERR(tv->reset)) {
 		dev_err(dev, "Couldn't get our reset line\n");
 		return PTR_ERR(tv->reset);
@@ -649,13 +875,21 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 		return ret;
 	}
 
-	tv->clk = devm_clk_get(dev, NULL);
-	if (IS_ERR(tv->clk)) {
-		dev_err(dev, "Couldn't get the TV encoder clock\n");
-		ret = PTR_ERR(tv->clk);
-		goto err_assert_reset;
+	if (has_top) {
+		ret = sun20i_d1_tv_clocks_init(dev, tv);
+		if (ret)
+			goto err_assert_reset;
+
+		sun20i_d1_tv_top_init(tv);
+	} else {
+		tv->clk = devm_clk_get(dev, NULL);
+		if (IS_ERR(tv->clk)) {
+			dev_err(dev, "Couldn't get the TV encoder clock\n");
+			ret = PTR_ERR(tv->clk);
+			goto err_assert_reset;
+		}
+		clk_prepare_enable(tv->clk);
 	}
-	clk_prepare_enable(tv->clk);
 
 	drm_encoder_helper_add(&tv->encoder,
 			       &sun4i_tv_helper_funcs);
@@ -676,7 +910,8 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 	drm_connector_helper_add(&tv->connector,
 				 &sun4i_tv_comp_connector_helper_funcs);
 	ret = drm_connector_init(drm, &tv->connector,
-				 &sun4i_tv_comp_connector_funcs,
+				 has_top ? &sun20i_d1_tv_comp_connector_funcs :
+					   &sun4i_tv_comp_connector_funcs,
 				 DRM_MODE_CONNECTOR_Composite);
 	if (ret) {
 		dev_err(dev,
@@ -708,6 +943,8 @@ err_cleanup_encoder:
 	drm_encoder_cleanup(&tv->encoder);
 err_disable_clk:
 	clk_disable_unprepare(tv->clk);
+	if (has_top)
+		clk_rate_exclusive_put(tv->clk);
 err_assert_reset:
 	reset_control_assert(tv->reset);
 	return ret;
@@ -721,6 +958,8 @@ static void sun4i_tv_unbind(struct device *dev, struct device *master,
 	drm_connector_cleanup(&tv->connector);
 	drm_encoder_cleanup(&tv->encoder);
 	clk_disable_unprepare(tv->clk);
+	if (tv->quirks->has_top)
+		clk_rate_exclusive_put(tv->clk);
 	reset_control_assert(tv->reset);
 }
 
@@ -729,9 +968,42 @@ static const struct component_ops sun4i_tv_ops = {
 	.unbind	= sun4i_tv_unbind,
 };
 
+static const struct sun4i_tv_quirks sun20i_d1_tv_quirks = {
+	.has_top	= true,
+};
+
 static int sun4i_tv_probe(struct platform_device *pdev)
 {
-	return component_add(&pdev->dev, &sun4i_tv_ops);
+	struct device *dev = &pdev->dev;
+	struct sun4i_tv *tv;
+	u32 efuse;
+	int ret;
+
+	tv = devm_kzalloc_obj(dev, *tv);
+	if (!tv)
+		return -ENOMEM;
+
+	tv->quirks = of_device_get_match_data(dev);
+	if (!tv->quirks)
+		return -EINVAL;
+
+	if (tv->quirks->has_top) {
+		/*
+		 * The composite DAC calibration lives in the low half of
+		 * the efuse word (the high half is VGA's); zero means none.
+		 */
+		tv->dac_cal = SUN20I_TVE_DAC_CAL_DEFAULT;
+		ret = nvmem_cell_read_u32(dev, "calibration", &efuse);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+		if (!ret && (efuse & 0x3ff))
+			tv->dac_cal = efuse & 0x3ff;
+		dev_dbg(dev, "DAC calibration %u\n", tv->dac_cal);
+	}
+
+	dev_set_drvdata(dev, tv);
+
+	return component_add(dev, &sun4i_tv_ops);
 }
 
 static void sun4i_tv_remove(struct platform_device *pdev)
@@ -761,6 +1033,10 @@ static const struct of_device_id sun4i_tv_of_table[] = {
 		.compatible = "allwinner,suniv-f1c100s-tv-encoder",
 		.data = &suniv_f1c100s_tv_quirks,
 	},
+	{
+		.compatible = "allwinner,sun20i-d1-tv-encoder",
+		.data = &sun20i_d1_tv_quirks,
+	},
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sun4i_tv_of_table);
@@ -776,5 +1052,5 @@ static struct platform_driver sun4i_tv_platform_driver = {
 module_platform_driver(sun4i_tv_platform_driver);
 
 MODULE_AUTHOR("Maxime Ripard <maxime.ripard@free-electrons.com>");
-MODULE_DESCRIPTION("Allwinner A10 TV Encoder Driver");
+MODULE_DESCRIPTION("Allwinner A10 and D1/T113 TV Encoder Driver");
 MODULE_LICENSE("GPL");

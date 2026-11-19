@@ -138,10 +138,11 @@ static void sun8i_vi_layer_update_attributes(struct sun8i_layer *layer,
 static bool sun8i_vi_scaler_unchanged(struct sun8i_layer *layer,
 				      u32 src_w, u32 src_h, u32 dst_w,
 				      u32 dst_h, u32 hscale, u32 vscale,
-				      u32 hphase, u32 vphase, u32 fourcc)
+				      u32 hphase, u32 vphase, u32 fourcc,
+				      bool line_double)
 {
 	u32 key[10] = { src_w, src_h, dst_w, dst_h, hscale, vscale,
-			hphase, vphase, fourcc, 1 };
+			hphase, vphase, fourcc, line_double ? 2 : 1 };
 
 	if (layer->vsu_valid && !memcmp(key, layer->vsu_key, sizeof(key)) &&
 	    sun8i_vi_scaler_is_on(layer))
@@ -159,6 +160,7 @@ static void sun8i_vi_layer_update_coord(struct sun8i_layer *layer,
 	struct sun4i_crtc *scrtc = drm_crtc_to_sun4i_crtc(state->crtc);
 	struct sun8i_mixer *mixer = engine_to_sun8i_mixer(scrtc->engine);
 	const struct drm_format_info *format = state->fb->format;
+	bool line_double = sun8i_mixer_line_double(state->crtc->state);
 	u32 src_w, src_h, dst_w, dst_h;
 	u32 outsize, insize;
 	u32 hphase, vphase;
@@ -176,6 +178,14 @@ static void sun8i_vi_layer_update_coord(struct sun8i_layer *layer,
 	src_h = drm_rect_height(&state->src) >> 16;
 	dst_w = drm_rect_width(&state->dst);
 	dst_h = drm_rect_height(&state->dst);
+
+	/*
+	 * Line doubling (sun8i_mixer_line_double()): scale the layer to twice
+	 * its height with a nearest-neighbour filter, so both lines of a
+	 * pair are the same; the mixer doubles its position.
+	 */
+	if (line_double)
+		dst_h *= 2;
 
 	hphase = state->src.x1 & 0xffff;
 	vphase = state->src.y1 & 0xffff;
@@ -265,10 +275,13 @@ static void sun8i_vi_layer_update_coord(struct sun8i_layer *layer,
 		 */
 		if (!sun8i_vi_scaler_unchanged(layer, src_w, src_h, dst_w,
 					       dst_h, hscale, vscale, hphase,
-					       vphase, format->format)) {
+					       vphase, format->format,
+					       line_double)) {
 			sun8i_vi_scaler_setup(layer, src_w, src_h, dst_w, dst_h,
 					      hscale, vscale, hphase, vphase,
 					      format);
+			if (line_double)
+				sun8i_vi_scaler_set_vnearest(layer);
 			sun8i_vi_scaler_enable(layer, true);
 		}
 	} else {

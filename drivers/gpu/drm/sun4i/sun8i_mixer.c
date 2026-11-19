@@ -397,7 +397,14 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 
 	for (pipe = 0; pipe < n; pipe++) {
 		struct sun8i_layer *layer = units[pipe].layer;
-		const struct drm_rect *r = &units[pipe].r;
+		struct drm_rect *r = &units[pipe].r;
+
+		/* the VI layers are line-doubled (sun8i_mixer_line_double()) */
+		if (layer->type == SUN8I_LAYER_TYPE_VI &&
+		    sun8i_mixer_line_double(crtc->state)) {
+			r->y1 *= 2;
+			r->y2 *= 2;
+		}
 
 		/*
 		 * The VI cursor ignores pixel alpha: key its RGB 0,0,0 pixels

@@ -171,8 +171,14 @@ static struct clk_hw *sun8i_tcon_top_register_gate(struct device *dev,
 				    bit, 0, lock);
 };
 
-static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
-			       void *data)
+/*
+ * Registers the TCON TOP clocks. Done at probe time, not at component bind:
+ * on the D1 the DSI controller's module clock is one of these gates, and
+ * sun6i_mipi_dsi takes it in its probe, before the DRM master can bind
+ * anything. With the clocks registered only at bind, the DSI probe deferred
+ * forever ("Couldn't get the DSI mod clock") and the display never came up.
+ */
+static int sun8i_tcon_top_init(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct clk_hw_onecell_data *clk_data;
@@ -280,8 +286,7 @@ err_assert_reset:
 	return ret;
 }
 
-static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
-				  void *data)
+static void sun8i_tcon_top_exit(struct device *dev)
 {
 	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
 	struct clk_hw_onecell_data *clk_data = tcon_top->clk_data;
@@ -296,6 +301,18 @@ static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
 	reset_control_assert(tcon_top->rst);
 }
 
+/* Still a component: sun4i_drv's graph walk waits for it. */
+static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
+			       void *data)
+{
+	return 0;
+}
+
+static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
+				  void *data)
+{
+}
+
 static const struct component_ops sun8i_tcon_top_ops = {
 	.bind	= sun8i_tcon_top_bind,
 	.unbind	= sun8i_tcon_top_unbind,
@@ -303,12 +320,23 @@ static const struct component_ops sun8i_tcon_top_ops = {
 
 static int sun8i_tcon_top_probe(struct platform_device *pdev)
 {
-	return component_add(&pdev->dev, &sun8i_tcon_top_ops);
+	int ret;
+
+	ret = sun8i_tcon_top_init(&pdev->dev);
+	if (ret)
+		return ret;
+
+	ret = component_add(&pdev->dev, &sun8i_tcon_top_ops);
+	if (ret)
+		sun8i_tcon_top_exit(&pdev->dev);
+
+	return ret;
 }
 
 static void sun8i_tcon_top_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &sun8i_tcon_top_ops);
+	sun8i_tcon_top_exit(&pdev->dev);
 }
 
 static const struct sun8i_tcon_top_quirks sun8i_r40_tcon_top_quirks = {

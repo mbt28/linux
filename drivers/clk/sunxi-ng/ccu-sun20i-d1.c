@@ -58,7 +58,7 @@ static struct ccu_nkmp pll_ddr0_clk = {
 		.reg		= 0x010,
 		.hw.init	= CLK_HW_INIT_PARENTS_DATA("pll-ddr0", osc24M,
 							   &ccu_nkmp_ops,
-							   CLK_SET_RATE_UNGATE),
+							   CLK_SET_RATE_UNGATE | CLK_IS_CRITICAL),
 	},
 };
 

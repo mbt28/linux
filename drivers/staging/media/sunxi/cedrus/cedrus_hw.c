@@ -273,11 +273,18 @@ int cedrus_hw_probe(struct cedrus_dev *dev)
 		return ret;
 	}
 
-	ret = sunxi_sram_claim(dev->dev);
-	if (ret) {
-		dev_err(dev->dev, "Failed to claim SRAM\n");
+	/*
+	 * The D1/D1s video engine has no SRAM to switch over (its system
+	 * control block has no mapping register for one): claim SRAM only
+	 * when the DT names it.
+	 */
+	if (of_property_present(dev->dev->of_node, "allwinner,sram")) {
+		ret = sunxi_sram_claim(dev->dev);
+		if (ret) {
+			dev_err(dev->dev, "Failed to claim SRAM\n");
 
-		goto err_mem;
+			goto err_mem;
+		}
 	}
 
 	dev->ahb_clk = devm_clk_get(dev->dev, "ahb");

@@ -9,6 +9,7 @@
  */
 
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/extcon.h>
 #include <linux/io.h>
@@ -222,7 +223,7 @@ static int sunxi_musb_host_notifier(struct notifier_block *nb,
 static int sunxi_musb_init(struct musb *musb)
 {
 	struct sunxi_glue *glue = dev_get_drvdata(musb->controller->parent);
-	int ret;
+	int ret, i;
 
 	sunxi_musb = musb;
 	musb->phy = glue->phy;
@@ -255,6 +256,24 @@ static int sunxi_musb_init(struct musb *musb)
 	ret = phy_init(glue->phy);
 	if (ret)
 		goto error_reset_assert;
+
+	/*
+	 * On the D1/D1s the controller ignores register writes for about
+	 * 2 ms after phy_init(). musb_core_init() programs the dynamic FIFOs
+	 * right after this; those writes were lost, the TX FIFOs stayed at
+	 * address 0 with 8 bytes and overlapped, and the first 8 bytes of a
+	 * packet on one endpoint came from another (ACM data starting with
+	 * an ECM frame, a dead CDC network). Wait until a write sticks.
+	 */
+	for (i = 0; i < 200; i++) {
+		writeb(1, musb->mregs + SUNXI_MUSB_INDEX);
+		if (readb(musb->mregs + SUNXI_MUSB_INDEX) == 1)
+			break;
+		udelay(50);
+	}
+	writeb(0, musb->mregs + SUNXI_MUSB_INDEX);
+	if (i == 200)
+		dev_warn(musb->controller, "registers do not take writes\n");
 
 	musb->isr = sunxi_musb_interrupt;
 

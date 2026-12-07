@@ -811,6 +811,17 @@
 			};
 		};
 
+		g2d: g2d@5410000 {
+			compatible = "allwinner,sun20i-d1-g2d";
+			reg = <0x5410000 0x40000>;
+			interrupts = <SOC_PERIPHERAL_IRQ(89) IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_G2D>,
+				 <&ccu CLK_G2D>,
+				 <&ccu CLK_MBUS_G2D>;
+			clock-names = "bus", "mod", "ram";
+			resets = <&ccu RST_BUS_G2D>;
+		};
+
 		dsi: dsi@5450000 {
 			compatible = "allwinner,sun20i-d1-mipi-dsi",
 				     "allwinner,sun50i-a100-mipi-dsi";

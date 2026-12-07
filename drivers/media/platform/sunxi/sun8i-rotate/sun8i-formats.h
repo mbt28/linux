@@ -17,9 +17,13 @@ struct rotate_format {
 	int hsub;
 	int vsub;
 	unsigned int flags;
+	/* YUV only: the format written by a core keeping the YUV layout */
+	u32 yuv420_fourcc;
 };
 
 const struct rotate_format *rotate_find_format(u32 pixelformat);
-int rotate_enum_fmt(struct v4l2_fmtdesc *f, bool dst);
+bool rotate_format_supported(const struct rotate_format *fmt, bool dst,
+			     bool yuv_keep_layout);
+int rotate_enum_fmt(struct v4l2_fmtdesc *f, bool dst, bool yuv_keep_layout);
 
 #endif

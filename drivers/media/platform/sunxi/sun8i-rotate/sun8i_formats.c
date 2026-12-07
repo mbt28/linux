@@ -194,7 +194,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 2, 0 },
 		.hsub = 2,
 		.vsub = 1,
-		.flags = ROTATE_FLAG_YUV
+		.flags = ROTATE_FLAG_YUV,
+		.yuv420_fourcc = V4L2_PIX_FMT_NV21,
 	}, {
 		.fourcc = V4L2_PIX_FMT_NV16,
 		.hw_format = ROTATE_FORMAT_NV16,
@@ -202,7 +203,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 2, 0 },
 		.hsub = 2,
 		.vsub = 1,
-		.flags = ROTATE_FLAG_YUV
+		.flags = ROTATE_FLAG_YUV,
+		.yuv420_fourcc = V4L2_PIX_FMT_NV12,
 	}, {
 		.fourcc = V4L2_PIX_FMT_YUV422P,
 		.hw_format = ROTATE_FORMAT_YUV422P,
@@ -210,7 +212,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 1, 1 },
 		.hsub = 2,
 		.vsub = 1,
-		.flags = ROTATE_FLAG_YUV
+		.flags = ROTATE_FLAG_YUV,
+		.yuv420_fourcc = V4L2_PIX_FMT_YUV420,
 	}, {
 		.fourcc = V4L2_PIX_FMT_NV21,
 		.hw_format = ROTATE_FORMAT_NV21,
@@ -218,7 +221,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 2, 0 },
 		.hsub = 2,
 		.vsub = 2,
-		.flags = ROTATE_FLAG_YUV
+		.flags = ROTATE_FLAG_YUV,
+		.yuv420_fourcc = V4L2_PIX_FMT_NV21,
 	}, {
 		.fourcc = V4L2_PIX_FMT_NV12,
 		.hw_format = ROTATE_FORMAT_NV12,
@@ -226,7 +230,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 2, 0 },
 		.hsub = 2,
 		.vsub = 2,
-		.flags = ROTATE_FLAG_YUV
+		.flags = ROTATE_FLAG_YUV,
+		.yuv420_fourcc = V4L2_PIX_FMT_NV12,
 	}, {
 		.fourcc = V4L2_PIX_FMT_YUV420,
 		.hw_format = ROTATE_FORMAT_YUV420P,
@@ -234,7 +239,8 @@ static const struct rotate_format rotate_formats[] = {
 		.bpp = { 1, 1, 1 },
 		.hsub = 2,
 		.vsub = 2,
-		.flags = ROTATE_FLAG_YUV | ROTATE_FLAG_OUTPUT
+		.flags = ROTATE_FLAG_YUV | ROTATE_FLAG_OUTPUT,
+		.yuv420_fourcc = V4L2_PIX_FMT_YUV420,
 	},
 };
 
@@ -249,15 +255,34 @@ const struct rotate_format *rotate_find_format(u32 pixelformat)
 	return NULL;
 }
 
-int rotate_enum_fmt(struct v4l2_fmtdesc *f, bool dst)
+bool rotate_format_supported(const struct rotate_format *fmt, bool dst,
+			     bool yuv_keep_layout)
+{
+	if (!yuv_keep_layout)
+		/* not all formats can be used for capture buffers */
+		return !dst || fmt->flags & ROTATE_FLAG_OUTPUT;
+
+	/*
+	 * The core writes YUV in the layout it reads, subsampled to 4:2:0,
+	 * so a YUV capture format is one that maps to itself. Packed 4:2:2
+	 * has no 4:2:0 counterpart and is not offered.
+	 */
+	if (!(fmt->flags & ROTATE_FLAG_YUV))
+		return true;
+	if (!fmt->yuv420_fourcc)
+		return false;
+	return !dst || fmt->yuv420_fourcc == fmt->fourcc;
+}
+
+int rotate_enum_fmt(struct v4l2_fmtdesc *f, bool dst, bool yuv_keep_layout)
 {
 	int i, index;
 
 	index = 0;
 
 	for (i = 0; i < ARRAY_SIZE(rotate_formats); i++) {
-		/* not all formats can be used for capture buffers */
-		if (dst && !(rotate_formats[i].flags & ROTATE_FLAG_OUTPUT))
+		if (!rotate_format_supported(&rotate_formats[i], dst,
+					     yuv_keep_layout))
 			continue;
 
 		if (index == f->index) {

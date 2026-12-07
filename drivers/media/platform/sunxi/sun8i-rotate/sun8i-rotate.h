@@ -101,6 +101,11 @@
 #define ROTATE_MAX_WIDTH	4096U
 #define ROTATE_MAX_HEIGHT	4096U
 
+struct rotate_variant {
+	/* ROTATE_GLB_CTL has the burst length field */
+	bool burst_len;
+};
+
 struct rotate_ctx {
 	struct v4l2_fh		fh;
 	struct rotate_dev	*dev;
@@ -125,6 +130,8 @@ struct rotate_dev {
 	struct mutex		dev_mutex;
 
 	void __iomem		*base;
+
+	const struct rotate_variant *variant;
 
 	struct clk		*bus_clk;
 	struct clk		*mod_clk;

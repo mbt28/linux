@@ -225,13 +225,17 @@ static int rotate_querycap(struct file *file, void *priv,
 static int rotate_enum_fmt_vid_cap(struct file *file, void *priv,
 				   struct v4l2_fmtdesc *f)
 {
-	return rotate_enum_fmt(f, true);
+	struct rotate_dev *dev = video_drvdata(file);
+
+	return rotate_enum_fmt(f, true, dev->variant->yuv_keep_layout);
 }
 
 static int rotate_enum_fmt_vid_out(struct file *file, void *priv,
 				   struct v4l2_fmtdesc *f)
 {
-	return rotate_enum_fmt(f, false);
+	struct rotate_dev *dev = video_drvdata(file);
+
+	return rotate_enum_fmt(f, false, dev->variant->yuv_keep_layout);
 }
 
 static int rotate_enum_framesizes(struct file *file, void *priv,
@@ -267,10 +271,12 @@ static int rotate_set_cap_format(struct rotate_ctx *ctx,
 	if (!fmt)
 		return -EINVAL;
 
-	if (fmt->flags & ROTATE_FLAG_YUV)
-		f->pixelformat = V4L2_PIX_FMT_YUV420;
-	else
+	if (!(fmt->flags & ROTATE_FLAG_YUV))
 		f->pixelformat = ctx->src_fmt.pixelformat;
+	else if (ctx->dev->variant->yuv_keep_layout)
+		f->pixelformat = fmt->yuv420_fourcc;
+	else
+		f->pixelformat = V4L2_PIX_FMT_YUV420;
 
 	f->field = V4L2_FIELD_NONE;
 
@@ -318,7 +324,12 @@ static int rotate_try_fmt_vid_cap(struct file *file, void *priv,
 static int rotate_try_fmt_vid_out(struct file *file, void *priv,
 				  struct v4l2_format *f)
 {
-	if (!rotate_find_format(f->fmt.pix.pixelformat))
+	struct rotate_dev *dev = video_drvdata(file);
+	const struct rotate_format *fmt;
+
+	fmt = rotate_find_format(f->fmt.pix.pixelformat);
+	if (!fmt || !rotate_format_supported(fmt, false,
+					     dev->variant->yuv_keep_layout))
 		f->fmt.pix.pixelformat = V4L2_PIX_FMT_ARGB32;
 
 	if (f->fmt.pix.width < ROTATE_MIN_WIDTH)
@@ -759,9 +770,10 @@ static int rotate_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev->base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(dev->base))
-		return PTR_ERR(dev->base);
+	dev->top = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(dev->top))
+		return PTR_ERR(dev->top);
+	dev->base = dev->top + dev->variant->rot_offset;
 
 	dev->bus_clk = devm_clk_get(dev->dev, "bus");
 	if (IS_ERR(dev->bus_clk)) {
@@ -775,6 +787,22 @@ static int rotate_probe(struct platform_device *pdev)
 		dev_err(dev->dev, "Failed to get mod clock\n");
 
 		return PTR_ERR(dev->mod_clk);
+	}
+
+	if (dev->variant->mod_rate) {
+		ret = clk_set_rate(dev->mod_clk, dev->variant->mod_rate);
+		if (ret) {
+			dev_err(dev->dev, "Failed to set mod clock rate\n");
+
+			return ret;
+		}
+	}
+
+	dev->ram_clk = devm_clk_get_optional(dev->dev, "ram");
+	if (IS_ERR(dev->ram_clk)) {
+		dev_err(dev->dev, "Failed to get ram clock\n");
+
+		return PTR_ERR(dev->ram_clk);
 	}
 
 	dev->rstc = devm_reset_control_get(dev->dev, NULL);
@@ -864,15 +892,33 @@ static int rotate_runtime_resume(struct device *device)
 		goto err_bus_clk;
 	}
 
-	ret = reset_control_deassert(dev->rstc);
+	ret = clk_prepare_enable(dev->ram_clk);
 	if (ret) {
-		dev_err(dev->dev, "Failed to apply reset\n");
+		dev_err(dev->dev, "Failed to enable ram clock\n");
 
 		goto err_mod_clk;
 	}
 
+	ret = reset_control_deassert(dev->rstc);
+	if (ret) {
+		dev_err(dev->dev, "Failed to apply reset\n");
+
+		goto err_ram_clk;
+	}
+
+	if (dev->variant->g2d_top) {
+		writel(readl(dev->top + G2D_TOP_SCLK_GATE) | G2D_TOP_ROT,
+		       dev->top + G2D_TOP_SCLK_GATE);
+		writel(readl(dev->top + G2D_TOP_HCLK_GATE) | G2D_TOP_ROT,
+		       dev->top + G2D_TOP_HCLK_GATE);
+		writel(readl(dev->top + G2D_TOP_AHB_RESET) | G2D_TOP_ROT,
+		       dev->top + G2D_TOP_AHB_RESET);
+	}
+
 	return 0;
 
+err_ram_clk:
+	clk_disable_unprepare(dev->ram_clk);
 err_mod_clk:
 	clk_disable_unprepare(dev->mod_clk);
 err_bus_clk:
@@ -887,6 +933,7 @@ static int rotate_runtime_suspend(struct device *device)
 
 	reset_control_assert(dev->rstc);
 
+	clk_disable_unprepare(dev->ram_clk);
 	clk_disable_unprepare(dev->mod_clk);
 	clk_disable_unprepare(dev->bus_clk);
 
@@ -897,10 +944,25 @@ static const struct rotate_variant sun8i_a83t_rotate_variant = {
 	.burst_len	= true,
 };
 
+/*
+ * The rotation core of the G2D, as Allwinner's G2D driver programs it:
+ * no burst length field, YUV written in its input layout as 4:2:0.
+ */
+static const struct rotate_variant sun20i_d1_g2d_variant = {
+	.rot_offset	= 0x28000,
+	.g2d_top	= true,
+	.yuv_keep_layout = true,
+	.mod_rate	= 300000000,
+};
+
 static const struct of_device_id rotate_dt_match[] = {
 	{
 		.compatible = "allwinner,sun8i-a83t-de2-rotate",
 		.data = &sun8i_a83t_rotate_variant,
+	},
+	{
+		.compatible = "allwinner,sun20i-d1-g2d",
+		.data = &sun20i_d1_g2d_variant,
 	},
 	{ /* sentinel */ }
 };

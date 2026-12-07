@@ -94,6 +94,15 @@
 #define ROTATE_FORMAT_NV12		0x29
 #define ROTATE_FORMAT_YUV420P		0x2A
 
+/*
+ * The G2D of the D1 and T113: the rotation core sits at G2D + 0x28000,
+ * behind the G2D's own clock gates and reset (bit 1 of each).
+ */
+#define G2D_TOP_SCLK_GATE		0x00
+#define G2D_TOP_HCLK_GATE		0x04
+#define G2D_TOP_AHB_RESET		0x08
+#define G2D_TOP_ROT				BIT(1)
+
 #define ROTATE_SIZE(w, h)	(((h) - 1) << 16 | ((w) - 1))
 
 #define ROTATE_MIN_WIDTH	8U
@@ -102,8 +111,16 @@
 #define ROTATE_MAX_HEIGHT	4096U
 
 struct rotate_variant {
+	/* offset of the rotation core in the register range */
+	u32 rot_offset;
+	/* the register range starts with the G2D top block */
+	bool g2d_top;
 	/* ROTATE_GLB_CTL has the burst length field */
 	bool burst_len;
+	/* YUV is written in its input layout (as 4:2:0), not as YUV420 */
+	bool yuv_keep_layout;
+	/* module clock rate to set, if any */
+	unsigned long mod_rate;
 };
 
 struct rotate_ctx {
@@ -130,11 +147,13 @@ struct rotate_dev {
 	struct mutex		dev_mutex;
 
 	void __iomem		*base;
+	void __iomem		*top;
 
 	const struct rotate_variant *variant;
 
 	struct clk		*bus_clk;
 	struct clk		*mod_clk;
+	struct clk		*ram_clk;
 
 	struct reset_control	*rstc;
 };

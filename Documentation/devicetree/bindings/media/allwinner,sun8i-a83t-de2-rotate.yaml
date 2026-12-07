@@ -15,6 +15,10 @@ description: |-
   The Allwinner A83T and A64 have a rotation core used for
   rotating and flipping images.
 
+  The G2D 2D graphics engine of the Allwinner D1, D1s, R528 and T113
+  contains the same rotation core, at offset 0x28000 of its register
+  range, behind the G2D's own clock gates and reset.
+
 properties:
   compatible:
     oneOf:
@@ -22,6 +26,7 @@ properties:
       - items:
           - const: allwinner,sun50i-a64-de2-rotate
           - const: allwinner,sun8i-a83t-de2-rotate
+      - const: allwinner,sun20i-d1-g2d
 
   reg:
     maxItems: 1
@@ -30,14 +35,18 @@ properties:
     maxItems: 1
 
   clocks:
+    minItems: 2
     items:
       - description: Rotate interface clock
       - description: Rotate module clock
+      - description: Rotate memory bus clock
 
   clock-names:
+    minItems: 2
     items:
       - const: bus
       - const: mod
+      - const: ram
 
   resets:
     maxItems: 1
@@ -47,6 +56,25 @@ required:
   - reg
   - interrupts
   - clocks
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: allwinner,sun20i-d1-g2d
+    then:
+      properties:
+        clocks:
+          minItems: 3
+        clock-names:
+          minItems: 3
+    else:
+      properties:
+        clocks:
+          maxItems: 2
+        clock-names:
+          maxItems: 2
 
 additionalProperties: false
 
@@ -65,6 +93,24 @@ examples:
         clock-names = "bus",
                       "mod";
         resets = <&display_clocks RST_ROT>;
+    };
+
+  - |
+    #include <dt-bindings/clock/sun20i-d1-ccu.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+    #include <dt-bindings/reset/sun20i-d1-ccu.h>
+
+    g2d@5410000 {
+        compatible = "allwinner,sun20i-d1-g2d";
+        reg = <0x5410000 0x40000>;
+        interrupts = <105 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&ccu CLK_BUS_G2D>,
+                 <&ccu CLK_G2D>,
+                 <&ccu CLK_MBUS_G2D>;
+        clock-names = "bus",
+                      "mod",
+                      "ram";
+        resets = <&ccu RST_BUS_G2D>;
     };
 
 ...

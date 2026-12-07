@@ -10,6 +10,7 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/reset.h>
@@ -77,10 +78,12 @@ static void rotate_device_run(void *priv)
 	if (ctx->vflip)
 		val |= ROTATE_GLB_CTL_VFLIP;
 	val |= ROTATE_GLB_CTL_ROTATION(ctx->rotate / 90);
-	if (ctx->rotate != 90 && ctx->rotate != 270)
-		val |= ROTATE_GLB_CTL_BURST_LEN(ROTATE_BURST_64);
-	else
-		val |= ROTATE_GLB_CTL_BURST_LEN(ROTATE_BURST_8);
+	if (dev->variant->burst_len) {
+		if (ctx->rotate != 90 && ctx->rotate != 270)
+			val |= ROTATE_GLB_CTL_BURST_LEN(ROTATE_BURST_64);
+		else
+			val |= ROTATE_GLB_CTL_BURST_LEN(ROTATE_BURST_8);
+	}
 	rotate_write(dev, ROTATE_GLB_CTL, val);
 
 	fmt = rotate_find_format(ctx->src_fmt.pixelformat);
@@ -740,6 +743,9 @@ static int rotate_probe(struct platform_device *pdev)
 
 	dev->vfd = rotate_video_device;
 	dev->dev = &pdev->dev;
+	dev->variant = of_device_get_match_data(&pdev->dev);
+	if (!dev->variant)
+		return -EINVAL;
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq <= 0)
@@ -887,8 +893,15 @@ static int rotate_runtime_suspend(struct device *device)
 	return 0;
 }
 
+static const struct rotate_variant sun8i_a83t_rotate_variant = {
+	.burst_len	= true,
+};
+
 static const struct of_device_id rotate_dt_match[] = {
-	{ .compatible = "allwinner,sun8i-a83t-de2-rotate" },
+	{
+		.compatible = "allwinner,sun8i-a83t-de2-rotate",
+		.data = &sun8i_a83t_rotate_variant,
+	},
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, rotate_dt_match);

@@ -103,7 +103,15 @@
 #define SUN4I_BACKEND_REG_LOAD_FINISHED			BIT(1)
 
 #define SUN4I_BACKEND_HWCCTL_REG		0x8d8
+#define SUN4I_BACKEND_HWCCTL_YCOOR(y)			(((y) & 0x7ff) << 16)
+#define SUN4I_BACKEND_HWCCTL_XCOOR(x)			((x) & 0x7ff)
+
 #define SUN4I_BACKEND_HWCFBCTL_REG		0x8e0
+#define SUN4I_BACKEND_HWCFBCTL_YSIZE_64			BIT(4)
+#define SUN4I_BACKEND_HWCFBCTL_XSIZE_64			BIT(2)
+#define SUN4I_BACKEND_HWCFBCTL_FMT_1BPP			0
+#define SUN4I_BACKEND_HWCFBCTL_FMT_2BPP			1
+#define SUN4I_BACKEND_HWCFBCTL_FMT_4BPP			2
 #define SUN4I_BACKEND_WBCTL_REG			0x8f0
 #define SUN4I_BACKEND_WBADD_REG			0x8f4
 #define SUN4I_BACKEND_WBLINEWIDTH_REG		0x8f8
@@ -160,6 +168,15 @@
 #define SUN4I_BACKEND_GAMMATAB_OFF		0x4400
 #define SUN4I_BACKEND_HWCPATTERN_OFF		0x4800
 #define SUN4I_BACKEND_HWCCOLORTAB_OFF		0x4c00
+
+/*
+ * The F1C100s has smaller on-chip RAMs, elsewhere (F1C200s User Manual
+ * 5.3.4): the cursor pattern (512 bytes) at 0x1400 and its 16-entry
+ * palette at 0x1600.
+ */
+#define SUNIV_BACKEND_HWCPATTERN_OFF		0x1400
+#define SUNIV_BACKEND_HWCPATTERN_SIZE		512
+#define SUNIV_BACKEND_HWCPALETTE_OFF		0x1600
 #define SUN4I_BACKEND_PIPE_OFF(p)		(0x5000 + (0x400 * (p)))
 
 #define SUN4I_BACKEND_NUM_LAYERS		4
@@ -175,6 +192,14 @@ struct sun4i_backend_quirks {
 
 	/* layer formats 12 and 13 (ARGB4444, RGBA4444) are reserved */
 	bool no_4444_formats;
+
+	/*
+	 * Offsets and size of the hardware cursor's pattern and palette
+	 * RAMs, where they are known; without them, no cursor plane.
+	 */
+	u32 hwc_pattern_offset;
+	u32 hwc_pattern_size;
+	u32 hwc_palette_offset;
 };
 
 struct sun4i_backend {

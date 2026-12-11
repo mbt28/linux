@@ -39,4 +39,8 @@ state_to_sun4i_layer_state(struct drm_plane_state *state)
 struct drm_plane **sun4i_layers_init(struct drm_device *drm,
 				     struct sunxi_engine *engine);
 
+struct sun4i_backend;
+struct drm_plane *sun4i_cursor_init(struct drm_device *drm,
+				    struct sun4i_backend *backend);
+
 #endif /* _SUN4I_LAYER_H_ */

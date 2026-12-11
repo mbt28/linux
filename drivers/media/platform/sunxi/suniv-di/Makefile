@@ -1,0 +1,1 @@
+obj-$(CONFIG_VIDEO_SUNIV_DEINTERLACE) += suniv-di.o

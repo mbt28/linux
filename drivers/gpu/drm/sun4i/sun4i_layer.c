@@ -182,6 +182,30 @@ static const uint64_t sun4i_layer_modifiers[] = {
 	DRM_FORMAT_MOD_INVALID
 };
 
+/*
+ * Drop ARGB4444 and RGBA4444 from a format list, for backends that
+ * don't have them.
+ */
+static const u32 *sun4i_layer_drop_4444(struct drm_device *drm,
+					const u32 *formats, unsigned int *len)
+{
+	u32 *list;
+	unsigned int i, n = 0;
+
+	list = devm_kmalloc_objs(drm->dev, *list, *len);
+	if (!list)
+		return NULL;
+
+	for (i = 0; i < *len; i++)
+		if (formats[i] != DRM_FORMAT_ARGB4444 &&
+		    formats[i] != DRM_FORMAT_RGBA4444)
+			list[n++] = formats[i];
+
+	*len = n;
+
+	return list;
+}
+
 static struct sun4i_layer *sun4i_layer_init_one(struct drm_device *drm,
 						struct sun4i_backend *backend,
 						enum drm_plane_type type,
@@ -204,6 +228,12 @@ static struct sun4i_layer *sun4i_layer_init_one(struct drm_device *drm,
 		formats = sun4i_backend_layer_formats;
 		formats_len = ARRAY_SIZE(sun4i_backend_layer_formats);
 		modifiers = NULL;
+	}
+
+	if (backend->quirks->no_4444_formats) {
+		formats = sun4i_layer_drop_4444(drm, formats, &formats_len);
+		if (!formats)
+			return ERR_PTR(-ENOMEM);
 	}
 
 	/* possible crtcs are set later */

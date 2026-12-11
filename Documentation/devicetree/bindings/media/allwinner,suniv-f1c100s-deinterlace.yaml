@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/allwinner,suniv-f1c100s-deinterlace.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Allwinner F1C100s De-interlacer
+
+maintainers:
+  - Mehmet Tekbaş <btekbas@gmail.com>
+
+description:
+  The de-interlacer of the Allwinner F1C100s family (F1C100s, F1C200s)
+  converts an interlaced YUV 4:2:0 frame in memory, linear or in 32x32
+  tiles, into a progressive one, using the previous frame for motion
+  detection. Its registers have nothing in common with the de-interlacer
+  of the H3 and later SoCs.
+
+properties:
+  compatible:
+    const: allwinner,suniv-f1c100s-deinterlace
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: Bus clock
+      - description: Module clock
+      - description: DRAM clock
+
+  clock-names:
+    items:
+      - const: bus
+      - const: mod
+      - const: ram
+
+  resets:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/suniv-ccu-f1c100s.h>
+    #include <dt-bindings/reset/suniv-ccu-f1c100s.h>
+
+    deinterlace@1e70000 {
+        compatible = "allwinner,suniv-f1c100s-deinterlace";
+        reg = <0x01e70000 0x10000>;
+        interrupts = <33>;
+        clocks = <&ccu CLK_BUS_DEINTERLACE>,
+                 <&ccu CLK_DEINTERLACE>,
+                 <&ccu CLK_DRAM_DEINTERLACE>;
+        clock-names = "bus", "mod", "ram";
+        resets = <&ccu RST_BUS_DEINTERLACE>;
+    };
+
+...

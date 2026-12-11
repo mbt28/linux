@@ -283,6 +283,11 @@
 				function = "lcd";
 			};
 
+			pwm1_pe6_pin: pwm1-pe6-pin {
+				pins = "PE6";
+				function = "pwm1";
+			};
+
 			spi0_pc_pins: spi0-pc-pins {
 				pins = "PC0", "PC1", "PC2", "PC3";
 				function = "spi0";

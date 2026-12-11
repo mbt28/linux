@@ -482,6 +482,10 @@ static int sun4i_backend_atomic_check(struct sunxi_engine *engine,
 		return 0;
 
 	drm_for_each_plane_mask(plane, drm, crtc_state->plane_mask) {
+		/* The hardware cursor is not one of the layers */
+		if (plane->type == DRM_PLANE_TYPE_CURSOR)
+			continue;
+
 		struct drm_plane_state *plane_state =
 			drm_atomic_get_plane_state(state, plane);
 		if (IS_ERR(plane_state))
@@ -996,6 +1000,9 @@ static const struct sun4i_backend_quirks sun9i_backend_quirks = {
 
 static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.no_4444_formats = true,
+	.hwc_pattern_offset = SUNIV_BACKEND_HWCPATTERN_OFF,
+	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
+	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,
 };
 
 static const struct of_device_id sun4i_backend_of_table[] = {

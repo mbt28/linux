@@ -87,6 +87,26 @@ static void sun4i_frontend_scaler_init(struct sun4i_frontend *frontend)
 				  SUN4I_FRONTEND_FRM_CTRL_COEF_ACCESS_CTRL);
 
 	for (i = 0; i < 32; i++) {
+		/*
+		 * The F1C100s filters horizontally with 4 taps, as vertically:
+		 * one word per phase, and no second horizontal word.
+		 */
+		if (frontend->data->has_4tap_horz_filter) {
+			regmap_write(frontend->regs,
+				     SUN4I_FRONTEND_CH0_HORZCOEF0_REG(i),
+				     sun4i_frontend_vert_coef[i]);
+			regmap_write(frontend->regs,
+				     SUN4I_FRONTEND_CH1_HORZCOEF0_REG(i),
+				     sun4i_frontend_vert_coef[i]);
+			regmap_write(frontend->regs,
+				     SUN4I_FRONTEND_CH0_VERTCOEF_REG(i),
+				     sun4i_frontend_vert_coef[i]);
+			regmap_write(frontend->regs,
+				     SUN4I_FRONTEND_CH1_VERTCOEF_REG(i),
+				     sun4i_frontend_vert_coef[i]);
+			continue;
+		}
+
 		regmap_write(frontend->regs, SUN4I_FRONTEND_CH0_HORZCOEF0_REG(i),
 			     sun4i_frontend_horz_coef[2 * i]);
 		regmap_write(frontend->regs, SUN4I_FRONTEND_CH1_HORZCOEF0_REG(i),
@@ -106,6 +126,15 @@ static void sun4i_frontend_scaler_init(struct sun4i_frontend *frontend)
 				  SUN4I_FRONTEND_FRM_CTRL_REG,
 				  SUN4I_FRONTEND_FRM_CTRL_COEF_RDY,
 				  SUN4I_FRONTEND_FRM_CTRL_COEF_RDY);
+
+	/*
+	 * On the F1C100s the scaler uses the coefficients only once the RAM
+	 * is handed back; while COEF_ACCESS_CTRL is set it samples without
+	 * filtering.
+	 */
+	if (frontend->data->has_4tap_horz_filter)
+		regmap_write_bits(frontend->regs, SUN4I_FRONTEND_FRM_CTRL_REG,
+				  SUN4I_FRONTEND_FRM_CTRL_COEF_ACCESS_CTRL, 0);
 }
 
 int sun4i_frontend_init(struct sun4i_frontend *frontend)
@@ -661,6 +690,16 @@ static int sun4i_frontend_runtime_resume(struct device *dev)
 			   SUN4I_FRONTEND_EN_EN,
 			   SUN4I_FRONTEND_EN_EN);
 
+	/*
+	 * BIST_EN resets to 1 on the F1C100s. While it is set, the frontend
+	 * outputs black and its filter coefficient RAM cannot be written,
+	 * so clear it before the coefficients are loaded. The manual says to
+	 * clear it when using the frontend.
+	 */
+	if (frontend->data->has_bist_en)
+		regmap_update_bits(frontend->regs, SUN4I_FRONTEND_EN_REG,
+				   SUN4I_FRONTEND_EN_BIST_EN, 0);
+
 	sun4i_frontend_scaler_init(frontend);
 
 	return 0;
@@ -694,6 +733,13 @@ static const struct sun4i_frontend_data sun8i_a33_frontend = {
 	.has_coef_access_ctrl	= true,
 };
 
+static const struct sun4i_frontend_data suniv_f1c100s_frontend = {
+	.ch_phase		= { 0x000, 0xfc000 },
+	.has_4tap_horz_filter	= true,
+	.has_bist_en		= true,
+	.has_coef_access_ctrl	= true,
+};
+
 const struct of_device_id sun4i_frontend_of_table[] = {
 	{
 		.compatible = "allwinner,sun4i-a10-display-frontend",
@@ -710,6 +756,10 @@ const struct of_device_id sun4i_frontend_of_table[] = {
 	{
 		.compatible = "allwinner,sun8i-a33-display-frontend",
 		.data = &sun8i_a33_frontend
+	},
+	{
+		.compatible = "allwinner,suniv-f1c100s-display-frontend",
+		.data = &suniv_f1c100s_frontend
 	},
 	{ }
 };

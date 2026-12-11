@@ -25,6 +25,7 @@ properties:
       - allwinner,sun50i-h5-video-engine
       - allwinner,sun50i-h6-video-engine
       - allwinner,sun50i-h616-video-engine
+      - allwinner,suniv-f1c100s-video-engine
 
   reg:
     maxItems: 1

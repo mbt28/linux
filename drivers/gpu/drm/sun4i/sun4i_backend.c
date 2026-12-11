@@ -32,14 +32,6 @@
 #include "sun4i_layer.h"
 #include "sunxi_engine.h"
 
-struct sun4i_backend_quirks {
-	/* backend <-> TCON muxing selection done in backend */
-	bool needs_output_muxing;
-
-	/* alpha at the lowest z position is not always supported */
-	bool supports_lowest_plane_alpha;
-};
-
 static const u32 sunxi_rgb2yuv_coef[12] = {
 	0x00000107, 0x00000204, 0x00000064, 0x00000108,
 	0x00003f69, 0x00003ed6, 0x000001c1, 0x00000808,
@@ -1001,6 +993,10 @@ static const struct sun4i_backend_quirks sun8i_a33_backend_quirks = {
 static const struct sun4i_backend_quirks sun9i_backend_quirks = {
 };
 
+static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
+	.no_4444_formats = true,
+};
+
 static const struct of_device_id sun4i_backend_of_table[] = {
 	{
 		.compatible = "allwinner,sun4i-a10-display-backend",
@@ -1029,6 +1025,10 @@ static const struct of_device_id sun4i_backend_of_table[] = {
 	{
 		.compatible = "allwinner,sun9i-a80-display-backend",
 		.data = &sun9i_backend_quirks,
+	},
+	{
+		.compatible = "allwinner,suniv-f1c100s-display-backend",
+		.data = &suniv_f1c100s_backend_quirks,
 	},
 	{ }
 };

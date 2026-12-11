@@ -307,7 +307,8 @@ static const u8 csi_table[] = { 0, 5, };
 static SUNXI_CCU_M_WITH_MUX_TABLE_GATE(csi_clk, "csi", csi_parents, csi_table,
 				       0x120, 0, 4, 8, 3, BIT(15), 0);
 
-static SUNXI_CCU_GATE(ve_clk, "ve", "pll-ve", 0x13c, BIT(31), 0);
+static SUNXI_CCU_GATE(ve_clk, "ve", "pll-ve", 0x13c, BIT(31),
+		      CLK_SET_RATE_PARENT);
 
 static SUNXI_CCU_GATE(codec_clk, "codec", "pll-audio", 0x140, BIT(31),
 		      CLK_SET_RATE_PARENT);

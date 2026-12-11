@@ -1936,8 +1936,12 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 			if (musb_rx_dma_in_inventra_cppi41(c, hw_ep, qh, urb,
 							   xfer_len, iso_err))
 				goto finish;
-			else
-				dev_err(musb->controller, "error: rx_dma failed\n");
+
+			/*
+			 * The DMA controller declined the transfer and the
+			 * channel was released: unload the packet by PIO.
+			 */
+			dma = hw_ep->rx_channel;
 		}
 
 		if (!dma) {

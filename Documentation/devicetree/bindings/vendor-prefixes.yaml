@@ -483,6 +483,8 @@ patternProperties:
     description: Dyna-Image
   "^ea,.*":
     description: Embedded Artists AB
+  "^eastrising,.*":
+    description: EastRising Technology Co., Limited
   "^ebang,.*":
     description: Zhejiang Ebang Communication Co., Ltd
   "^ebbg,.*":

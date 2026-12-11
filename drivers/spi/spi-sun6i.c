@@ -95,6 +95,8 @@
 struct sun6i_spi_cfg {
 	unsigned long		fifo_depth;
 	bool			has_clk_ctl;
+	/* the TX FIFO takes one byte per bus write, whatever its width */
+	bool			tx_fifo_byte_access;
 	u32			mode_bits;
 };
 
@@ -245,7 +247,9 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 		struct dma_slave_config txconf = {
 			.direction = DMA_MEM_TO_DEV,
 			.dst_addr = sspi->dma_addr_tx,
-			.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES,
+			.dst_addr_width = sspi->cfg->tx_fifo_byte_access ?
+					  DMA_SLAVE_BUSWIDTH_1_BYTE :
+					  DMA_SLAVE_BUSWIDTH_4_BYTES,
 			.dst_maxburst = sspi->dma_burst_tx,
 		};
 
@@ -795,6 +799,12 @@ static const struct sun6i_spi_cfg sun8i_h3_spi_cfg = {
 	.has_clk_ctl	= true,
 };
 
+static const struct sun6i_spi_cfg suniv_f1c100s_spi_cfg = {
+	.fifo_depth		= SUN8I_FIFO_DEPTH,
+	.has_clk_ctl		= true,
+	.tx_fifo_byte_access	= true,
+};
+
 static const struct sun6i_spi_cfg sun50i_r329_spi_cfg = {
 	.fifo_depth	= SUN8I_FIFO_DEPTH,
 	.mode_bits	= SPI_RX_DUAL | SPI_TX_DUAL | SPI_RX_QUAD | SPI_TX_QUAD,
@@ -804,6 +814,7 @@ static const struct of_device_id sun6i_spi_match[] = {
 	{ .compatible = "allwinner,sun6i-a31-spi", .data = &sun6i_a31_spi_cfg },
 	{ .compatible = "allwinner,sun8i-h3-spi",  .data = &sun8i_h3_spi_cfg },
 	{ .compatible = "allwinner,sun50i-r329-spi", .data = &sun50i_r329_spi_cfg },
+	{ .compatible = "allwinner,suniv-f1c100s-spi", .data = &suniv_f1c100s_spi_cfg },
 	/*
 	 * A523's SPI controller has a combined RX buffer + FIFO counter
 	 * at offset 0x400, instead of split buffer count in FIFO status

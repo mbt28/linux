@@ -278,9 +278,12 @@ struct drm_plane **sun4i_layers_init(struct drm_device *drm,
 	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
 	int i;
 
-	/* We need to have a sentinel at the need, hence the overallocation */
+	/*
+	 * We need to have a sentinel at the end, hence the overallocation,
+	 * and room for the cursor plane.
+	 */
 	planes = devm_kzalloc_objs(drm->dev, *planes,
-				   SUN4I_BACKEND_NUM_LAYERS + 1);
+				   SUN4I_BACKEND_NUM_LAYERS + 2);
 	if (!planes)
 		return ERR_PTR(-ENOMEM);
 
@@ -296,6 +299,15 @@ struct drm_plane **sun4i_layers_init(struct drm_device *drm,
 		}
 
 		planes[i] = &layer->plane;
+	}
+
+	if (backend->quirks->hwc_pattern_size) {
+		struct drm_plane *cursor = sun4i_cursor_init(drm, backend);
+
+		if (IS_ERR(cursor))
+			dev_warn(drm->dev, "Couldn't initialize the cursor plane\n");
+		else
+			planes[i] = cursor;
 	}
 
 	return planes;

@@ -2,10 +2,10 @@
 /*
  * Allwinner F1C100s (suniv) de-interlacer
  *
- * The de-interlacer turns an interlaced NV12 frame, with both fields woven,
- * into a progressive NV12 frame of the same size built on the top field.
- * The frame before it is used for motion detection. Frames are up to
- * 720x576.
+ * The de-interlacer turns an interlaced NV12 frame, with both fields woven
+ * and the planes either linear or in 32x32 tiles, into a progressive NV12
+ * frame of the same size built on the top field. The frame before it is
+ * used for motion detection. Frames are up to 720x576.
  *
  * One OUTPUT buffer gives one CAPTURE buffer. Each OUTPUT buffer is kept
  * as the previous frame of the next one, and is only returned once that
@@ -43,6 +43,7 @@
 #define SUNIV_DI_SIZE			0x10
 #define SUNIV_DI_SIZE_WH(w, h)			((((h) - 1) << 16) | ((w) - 1))
 #define SUNIV_DI_FORMAT			0x14
+#define SUNIV_DI_FORMAT_TILED			BIT(0)
 #define SUNIV_DI_IN_LS0			0x20
 #define SUNIV_DI_IN_LS1			0x24
 #define SUNIV_DI_OUT_LS0		0x28
@@ -110,6 +111,7 @@ struct suniv_di_ctx {
 
 static const u32 suniv_di_src_formats[] = {
 	V4L2_PIX_FMT_NV12,
+	V4L2_PIX_FMT_NV12_32L32,
 };
 
 static const u32 suniv_di_dst_formats[] = {
@@ -145,6 +147,9 @@ static bool suniv_di_is_src_format(u32 pixelformat)
 /* Size of the luma plane, which the chroma plane follows */
 static unsigned int suniv_di_luma_size(const struct v4l2_pix_format *fmt)
 {
+	if (fmt->pixelformat == V4L2_PIX_FMT_NV12_32L32)
+		return fmt->bytesperline * ALIGN(fmt->height, 32);
+
 	return fmt->bytesperline * fmt->height;
 }
 
@@ -159,15 +164,28 @@ static void suniv_di_prepare_format(struct v4l2_pix_format *fmt)
 	fmt->width = ALIGN(width, 2);
 	fmt->height = ALIGN(height, 2);
 
-	fmt->bytesperline = ALIGN(fmt->width, 4);
-	fmt->sizeimage = fmt->bytesperline * fmt->height * 3 / 2;
+	if (fmt->pixelformat == V4L2_PIX_FMT_NV12_32L32) {
+		fmt->bytesperline = ALIGN(fmt->width, 32);
+		fmt->sizeimage = suniv_di_luma_size(fmt) +
+				 fmt->bytesperline * ALIGN(fmt->height / 2, 32);
+	} else {
+		fmt->bytesperline = ALIGN(fmt->width, 4);
+		fmt->sizeimage = fmt->bytesperline * fmt->height * 3 / 2;
+	}
 
 	fmt->flags = 0;
 }
 
-/* The input line stride, in words */
+/*
+ * The input line stride, in words. For tiles, it is the distance from the
+ * start of the last line of a tile to the start of the first line of the
+ * tile below it.
+ */
 static u32 suniv_di_in_stride(const struct v4l2_pix_format *fmt)
 {
+	if (fmt->pixelformat == V4L2_PIX_FMT_NV12_32L32)
+		return (fmt->bytesperline * 32 - 31 * 32) / 4;
+
 	return fmt->bytesperline / 4;
 }
 
@@ -191,7 +209,9 @@ static void suniv_di_device_run(void *priv)
 
 	suniv_di_write(dev, SUNIV_DI_SIZE,
 		       SUNIV_DI_SIZE_WH(ctx->src_fmt.width, ctx->src_fmt.height));
-	suniv_di_write(dev, SUNIV_DI_FORMAT, 0);
+	suniv_di_write(dev, SUNIV_DI_FORMAT,
+		       ctx->src_fmt.pixelformat == V4L2_PIX_FMT_NV12_32L32 ?
+		       SUNIV_DI_FORMAT_TILED : 0);
 
 	stride = suniv_di_in_stride(&ctx->src_fmt);
 	suniv_di_write(dev, SUNIV_DI_IN_LS0, stride);

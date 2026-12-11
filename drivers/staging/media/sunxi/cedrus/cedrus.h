@@ -35,6 +35,12 @@
 #define CEDRUS_CAPABILITY_VP8_DEC	BIT(4)
 #define CEDRUS_CAPABILITY_H265_10_DEC	BIT(5)
 
+/*
+ * The engine has no internal SRAM for the deblocking filter and intra
+ * prediction data, so both buffers must be in DRAM at every width.
+ */
+#define CEDRUS_QUIRK_NO_PRED_SRAM	BIT(0)
+
 enum cedrus_irq_status {
 	CEDRUS_IRQ_NONE,
 	CEDRUS_IRQ_ERROR,
@@ -174,6 +180,7 @@ struct cedrus_dec_ops {
 
 struct cedrus_variant {
 	unsigned int	capabilities;
+	unsigned int	quirks;
 	unsigned int	mod_rate;
 };
 
@@ -198,6 +205,7 @@ struct cedrus_dev {
 	struct reset_control	*rstc;
 
 	unsigned int		capabilities;
+	unsigned int		quirks;
 
 	struct delayed_work	watchdog_work;
 };

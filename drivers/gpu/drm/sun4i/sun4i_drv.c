@@ -18,6 +18,7 @@
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_drv.h>
+#include <drm/drm_encoder.h>
 #include <drm/drm_fbdev_dma.h>
 #include <drm/drm_gem_dma_helper.h>
 #include <drm/drm_module.h>
@@ -59,6 +60,30 @@ static const struct drm_driver sun4i_drv_driver = {
 	DRM_FBDEV_DMA_DRIVER_OPS,
 };
 
+/*
+ * A writeback connector's encoder runs alongside the encoder of the TCON
+ * on the same CRTC: without this, the atomic clone check refuses every
+ * writeback job.
+ */
+static void sun4i_drv_set_writeback_clones(struct drm_device *drm)
+{
+	struct drm_encoder *wb, *encoder;
+
+	drm_for_each_encoder(wb, drm) {
+		if (wb->encoder_type != DRM_MODE_ENCODER_VIRTUAL)
+			continue;
+
+		drm_for_each_encoder(encoder, drm) {
+			if (!(encoder->possible_crtcs & wb->possible_crtcs))
+				continue;
+
+			wb->possible_clones |= drm_encoder_mask(encoder);
+			encoder->possible_clones |= drm_encoder_mask(wb) |
+						    drm_encoder_mask(encoder);
+		}
+	}
+}
+
 static int sun4i_drv_bind(struct device *dev)
 {
 	struct drm_device *drm;
@@ -93,6 +118,8 @@ static int sun4i_drv_bind(struct device *dev)
 		dev_err(drm->dev, "Couldn't bind all pipelines components\n");
 		goto cleanup_mode_config;
 	}
+
+	sun4i_drv_set_writeback_clones(drm);
 
 	/* drm_vblank_init calls kcalloc, which can fail */
 	ret = drm_vblank_init(drm, drm->mode_config.num_crtc);

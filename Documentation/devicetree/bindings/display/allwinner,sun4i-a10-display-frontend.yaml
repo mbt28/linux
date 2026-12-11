@@ -24,6 +24,7 @@ properties:
       - allwinner,sun8i-a23-display-frontend
       - allwinner,sun8i-a33-display-frontend
       - allwinner,sun9i-a80-display-frontend
+      - allwinner,suniv-f1c100s-display-frontend
 
   reg:
     maxItems: 1

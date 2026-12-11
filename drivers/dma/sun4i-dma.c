@@ -1283,6 +1283,7 @@ static int sun4i_dma_probe(struct platform_device *pdev)
 	priv->slave.dst_addr_widths		= BIT(DMA_SLAVE_BUSWIDTH_1_BYTE) |
 						  BIT(DMA_SLAVE_BUSWIDTH_2_BYTES) |
 						  BIT(DMA_SLAVE_BUSWIDTH_4_BYTES);
+	priv->slave.max_burst			= priv->cfg->max_burst;
 	priv->slave.directions			= BIT(DMA_DEV_TO_MEM) |
 						  BIT(DMA_MEM_TO_DEV);
 	priv->slave.residue_granularity		= DMA_RESIDUE_GRANULARITY_BURST;

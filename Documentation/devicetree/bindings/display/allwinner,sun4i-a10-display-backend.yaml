@@ -23,6 +23,7 @@ properties:
       - allwinner,sun8i-a23-display-backend
       - allwinner,sun8i-a33-display-backend
       - allwinner,sun9i-a80-display-backend
+      - allwinner,suniv-f1c100s-display-backend
 
   reg:
     minItems: 1

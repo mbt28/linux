@@ -96,6 +96,7 @@ patternProperties:
                       - allwinner,sun50i-a64-sram-c1
                       - allwinner,sun50i-h5-sram-c1
                       - allwinner,sun50i-h6-sram-c1
+                      - allwinner,suniv-f1c100s-sram-c1
                   - const: allwinner,sun4i-a10-sram-c1
               - items:
                   - enum:

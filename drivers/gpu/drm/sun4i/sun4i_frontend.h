@@ -11,6 +11,7 @@
 #include <linux/mod_devicetable.h>
 
 #define SUN4I_FRONTEND_EN_REG			0x000
+#define SUN4I_FRONTEND_EN_BIST_EN			BIT(31)
 #define SUN4I_FRONTEND_EN_EN				BIT(0)
 
 #define SUN4I_FRONTEND_FRM_CTRL_REG		0x004
@@ -114,6 +115,8 @@ struct regmap;
 struct reset_control;
 
 struct sun4i_frontend_data {
+	bool	has_4tap_horz_filter;
+	bool	has_bist_en;
 	bool	has_coef_access_ctrl;
 	bool	has_coef_rdy;
 	u32	ch_phase[2];

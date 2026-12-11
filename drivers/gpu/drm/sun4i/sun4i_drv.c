@@ -165,7 +165,8 @@ static bool sun4i_drv_node_is_frontend(struct device_node *node)
 		of_device_is_compatible(node, "allwinner,sun7i-a20-display-frontend") ||
 		of_device_is_compatible(node, "allwinner,sun8i-a23-display-frontend") ||
 		of_device_is_compatible(node, "allwinner,sun8i-a33-display-frontend") ||
-		of_device_is_compatible(node, "allwinner,sun9i-a80-display-frontend");
+		of_device_is_compatible(node, "allwinner,sun9i-a80-display-frontend") ||
+		of_device_is_compatible(node, "allwinner,suniv-f1c100s-display-frontend");
 }
 
 static bool sun4i_drv_node_is_deu(struct device_node *node)

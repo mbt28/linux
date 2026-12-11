@@ -253,6 +253,21 @@ static struct sun4i_layer *sun4i_layer_init_one(struct drm_device *drm,
 	drm_plane_create_zpos_property(&layer->plane, layer->id,
 				       0, SUN4I_BACKEND_NUM_LAYERS - 1);
 
+	/*
+	 * How YUV framebuffers are turned into RGB: hardware-decoded JPEG is
+	 * full range, video limited. The defaults are what the driver always
+	 * did. RGB framebuffers ignore both.
+	 */
+	ret = drm_plane_create_color_properties(&layer->plane,
+						BIT(DRM_COLOR_YCBCR_BT601) |
+						BIT(DRM_COLOR_YCBCR_BT709),
+						BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) |
+						BIT(DRM_COLOR_YCBCR_FULL_RANGE),
+						DRM_COLOR_YCBCR_BT601,
+						DRM_COLOR_YCBCR_LIMITED_RANGE);
+	if (ret)
+		dev_warn(drm->dev, "Couldn't add the color properties\n");
+
 	return layer;
 }
 

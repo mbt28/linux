@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_SUNIV_DEINTERLACE
+	tristate "Allwinner F1C100s de-interlacer driver"
+	depends on V4L_MEM2MEM_DRIVERS
+	depends on VIDEO_DEV
+	depends on ARCH_SUNXI || COMPILE_TEST
+	depends on COMMON_CLK && RESET_CONTROLLER && OF
+	depends on PM
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	help
+	  Support for the de-interlacer of the Allwinner F1C100s family
+	  (F1C100s, F1C200s), a memory to memory device that turns
+	  interlaced NV12 frames, linear or in 32x32 tiles, into
+	  progressive NV12 frames of up to 720x576.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called suniv-di.

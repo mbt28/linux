@@ -2076,6 +2076,36 @@ static const struct panel_desc dlc_dlc1010gig = {
 	.connector_type = DRM_MODE_CONNECTOR_LVDS,
 };
 
+/*
+ * Within the limits of the panel's ST7265 driver, whose back porches
+ * include the sync pulses: Thbp 12, Tvbp 12.
+ */
+static const struct drm_display_mode eastrising_er_tft050_6_mode = {
+	.clock = 25000,
+	.hdisplay = 800,
+	.hsync_start = 800 + 8,
+	.hsync_end = 800 + 8 + 4,
+	.htotal = 800 + 8 + 4 + 8,
+	.vdisplay = 480,
+	.vsync_start = 480 + 16,
+	.vsync_end = 480 + 16 + 4,
+	.vtotal = 480 + 16 + 4 + 8,
+	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
+};
+
+static const struct panel_desc eastrising_er_tft050_6 = {
+	.modes = &eastrising_er_tft050_6_mode,
+	.num_modes = 1,
+	.bpc = 8,
+	.size = {
+		.width = 108,
+		.height = 65,
+	},
+	.bus_format = MEDIA_BUS_FMT_RGB888_1X24,
+	.bus_flags = DRM_BUS_FLAG_DE_HIGH,
+	.connector_type = DRM_MODE_CONNECTOR_DPI,
+};
+
 static const struct drm_display_mode edt_et035012dm6_mode = {
 	.clock = 6500,
 	.hdisplay = 320,
@@ -5867,6 +5897,9 @@ static const struct of_device_id platform_of_match[] = {
 	}, {
 		.compatible = "dlc,dlc1010gig",
 		.data = &dlc_dlc1010gig,
+	}, {
+		.compatible = "eastrising,er-tft050-6",
+		.data = &eastrising_er_tft050_6,
 	}, {
 		.compatible = "edt,et035012dm6",
 		.data = &edt_et035012dm6,

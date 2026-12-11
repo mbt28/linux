@@ -366,12 +366,34 @@ static void configure_pchan(struct sun4i_dma_pchan *pchan,
 	}
 }
 
+/*
+ * The interrupt enable and pending registers have two bits (half and full
+ * transfer) per channel: normal channels from bit 0, dedicated channels from
+ * bit 16. On SoCs with fewer than 8 normal channels, the dedicated channels'
+ * bits do not follow on from the normal ones.
+ */
+static int sun4i_dma_pchan_irq_bit(struct sun4i_dma_dev *priv, int pchan)
+{
+	if (pchan < priv->cfg->ndma_nr_max_channels)
+		return pchan * 2;
+
+	return 16 + (pchan - priv->cfg->ndma_nr_max_channels) * 2;
+}
+
+static int sun4i_dma_irq_bit_pchan(struct sun4i_dma_dev *priv, int bit)
+{
+	if (bit < 16)
+		return bit >> 1;
+
+	return priv->cfg->ndma_nr_max_channels + ((bit - 16) >> 1);
+}
+
 static void set_pchan_interrupt(struct sun4i_dma_dev *priv,
 				struct sun4i_dma_pchan *pchan,
 				int half, int end)
 {
 	u32 reg;
-	int pchan_number = pchan - priv->pchans;
+	int bit = sun4i_dma_pchan_irq_bit(priv, pchan - priv->pchans);
 	unsigned long flags;
 
 	spin_lock_irqsave(&priv->lock, flags);
@@ -379,14 +401,14 @@ static void set_pchan_interrupt(struct sun4i_dma_dev *priv,
 	reg = readl_relaxed(priv->base + SUN4I_DMA_IRQ_ENABLE_REG);
 
 	if (half)
-		reg |= BIT(pchan_number * 2);
+		reg |= BIT(bit);
 	else
-		reg &= ~BIT(pchan_number * 2);
+		reg &= ~BIT(bit);
 
 	if (end)
-		reg |= BIT(pchan_number * 2 + 1);
+		reg |= BIT(bit + 1);
 	else
-		reg &= ~BIT(pchan_number * 2 + 1);
+		reg &= ~BIT(bit + 1);
 
 	writel_relaxed(reg, priv->base + SUN4I_DMA_IRQ_ENABLE_REG);
 
@@ -1127,7 +1149,11 @@ handle_pending:
 	free_room = 0;
 
 	for_each_set_bit(bit, &pendirq, 32) {
-		pchan = &pchans[bit >> 1];
+		i = sun4i_dma_irq_bit_pchan(priv, bit);
+		if (i >= priv->cfg->dma_nr_max_channels)
+			continue;
+
+		pchan = &pchans[i];
 		vchan = pchan->vchan;
 		if (!vchan) /* a terminated channel may still interrupt */
 			continue;

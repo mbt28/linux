@@ -77,6 +77,42 @@ const u32 sunxi_bt601_yuv2rgb_coef[12] = {
 };
 EXPORT_SYMBOL(sunxi_bt601_yuv2rgb_coef);
 
+/*
+ * The other three conversions, in the same layout, for the planes'
+ * COLOR_ENCODING and COLOR_RANGE properties. Full range is Y, U and V in
+ * [0:255] (JPEG/JFIF); limited is the table above, and its BT.709 variant.
+ */
+static const u32 sunxi_bt601_full_yuv2rgb_coef[12] = {
+	0x00000400, 0x00001ea0, 0x00001d25, 0x00000877,
+	0x00000400, 0x00000000, 0x0000059c, 0x000034c9,
+	0x00000400, 0x00000717, 0x00000000, 0x000031d3,
+};
+
+static const u32 sunxi_bt709_yuv2rgb_coef[12] = {
+	0x000004a8, 0x00001f26, 0x00001dde, 0x000004ce,
+	0x000004a8, 0x00000000, 0x0000072c, 0x0000307e,
+	0x000004a8, 0x00000873, 0x00000000, 0x00002df0,
+};
+
+static const u32 sunxi_bt709_full_yuv2rgb_coef[12] = {
+	0x00000400, 0x00001f40, 0x00001e21, 0x0000053e,
+	0x00000400, 0x00000000, 0x0000064d, 0x00003367,
+	0x00000400, 0x0000076c, 0x00000000, 0x00003128,
+};
+
+/* The YUV to RGB table (12 words, as above) for a plane's state. */
+const u32 *sunxi_yuv2rgb_coef(const struct drm_plane_state *state)
+{
+	bool full = state->color_range == DRM_COLOR_YCBCR_FULL_RANGE;
+
+	if (state->color_encoding == DRM_COLOR_YCBCR_BT709)
+		return full ? sunxi_bt709_full_yuv2rgb_coef :
+			      sunxi_bt709_yuv2rgb_coef;
+
+	return full ? sunxi_bt601_full_yuv2rgb_coef : sunxi_bt601_yuv2rgb_coef;
+}
+EXPORT_SYMBOL(sunxi_yuv2rgb_coef);
+
 static void sun4i_frontend_scaler_init(struct sun4i_frontend *frontend)
 {
 	int i;
@@ -493,13 +529,19 @@ int sun4i_frontend_update_formats(struct sun4i_frontend *frontend,
 	 * the CSC engine too.
 	 */
 	if (format->is_yuv) {
-		/* Setup the CSC engine for YUV to RGB conversion. */
+		/*
+		 * Setup the CSC engine for YUV to RGB conversion, as the
+		 * plane's COLOR_ENCODING and COLOR_RANGE ask. These registers
+		 * are double-buffered: a change takes effect at the next frame.
+		 */
+		const u32 *coef = sunxi_yuv2rgb_coef(state);
+
 		bypass = 0;
 
 		for (i = 0; i < ARRAY_SIZE(sunxi_bt601_yuv2rgb_coef); i++)
 			regmap_write(frontend->regs,
 				     SUN4I_FRONTEND_CSC_COEF_REG(i),
-				     sunxi_bt601_yuv2rgb_coef[i]);
+				     coef[i]);
 	} else {
 		bypass = SUN4I_FRONTEND_BYPASS_CSC_EN;
 	}

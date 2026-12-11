@@ -192,13 +192,14 @@ static int sun4i_backend_update_yuv_format(struct sun4i_backend *backend,
 	struct drm_framebuffer *fb = state->fb;
 	const struct drm_format_info *format = fb->format;
 	const uint32_t fmt = format->format;
+	const u32 *coef = sunxi_yuv2rgb_coef(state);
 	u32 val = SUN4I_BACKEND_IYUVCTL_EN;
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(sunxi_bt601_yuv2rgb_coef); i++)
 		regmap_write(backend->engine.regs,
 			     SUN4I_BACKEND_YGCOEF_REG(i),
-			     sunxi_bt601_yuv2rgb_coef[i]);
+			     coef[i]);
 
 	/*
 	 * We should do that only for a single plane, but the

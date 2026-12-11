@@ -38,8 +38,10 @@ static struct drm_encoder *sun4i_crtc_get_encoder(struct drm_crtc *crtc)
 {
 	struct drm_encoder *encoder;
 
+	/* The writeback connector's encoder is not behind the TCON's mux */
 	drm_for_each_encoder(encoder, crtc->dev)
-		if (encoder->crtc == crtc)
+		if (encoder->crtc == crtc &&
+		    encoder->encoder_type != DRM_MODE_ENCODER_VIRTUAL)
 			return encoder;
 
 	return NULL;
@@ -238,6 +240,10 @@ struct sun4i_crtc *sun4i_crtc_init(struct drm_device *drm,
 	}
 
 	drm_crtc_helper_add(&scrtc->crtc, &sun4i_crtc_helper_funcs);
+
+	if (engine->ops->writeback_init &&
+	    engine->ops->writeback_init(engine, drm, &scrtc->crtc))
+		dev_warn(drm->dev, "Couldn't add the writeback connector\n");
 
 	/* Set crtc.port to output port node of the tcon */
 	scrtc->crtc.port = of_graph_get_port_by_id(scrtc->tcon->dev->of_node,

@@ -123,6 +123,17 @@ struct sunxi_engine_ops {
 	 */
 	void (*mode_set)(struct sunxi_engine *engine,
 			 const struct drm_display_mode *mode);
+
+	/**
+	 * @writeback_init:
+	 *
+	 * This callback adds a writeback connector for the engine's
+	 * output, once its CRTC exists.
+	 *
+	 * This function is optional.
+	 */
+	int (*writeback_init)(struct sunxi_engine *engine,
+			      struct drm_device *drm, struct drm_crtc *crtc);
 };
 
 /**

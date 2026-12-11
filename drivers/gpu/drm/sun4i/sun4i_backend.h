@@ -113,6 +113,10 @@
 #define SUN4I_BACKEND_HWCFBCTL_FMT_2BPP			1
 #define SUN4I_BACKEND_HWCFBCTL_FMT_4BPP			2
 #define SUN4I_BACKEND_WBCTL_REG			0x8f0
+#define SUN4I_BACKEND_WBCTL_FMT_BGRA			BIT(12)
+#define SUN4I_BACKEND_WBCTL_ERR				BIT(9)
+#define SUN4I_BACKEND_WBCTL_BUSY			BIT(8)
+#define SUN4I_BACKEND_WBCTL_EN				BIT(0)
 #define SUN4I_BACKEND_WBADD_REG			0x8f4
 #define SUN4I_BACKEND_WBLINEWIDTH_REG		0x8f8
 #define SUN4I_BACKEND_SPREN_REG			0x900
@@ -200,7 +204,13 @@ struct sun4i_backend_quirks {
 	u32 hwc_pattern_offset;
 	u32 hwc_pattern_size;
 	u32 hwc_palette_offset;
+
+	/* the composed frame can be written back to memory */
+	bool has_writeback;
 };
+
+struct drm_crtc;
+struct sun4i_writeback;
 
 struct sun4i_backend {
 	struct sunxi_engine	engine;
@@ -220,6 +230,9 @@ struct sun4i_backend {
 	bool			frontend_teardown;
 
 	const struct sun4i_backend_quirks	*quirks;
+
+	/* the writeback connector, if the backend has one */
+	struct sun4i_writeback	*writeback;
 };
 
 static inline struct sun4i_backend *
@@ -243,5 +256,11 @@ int sun4i_backend_update_layer_zpos(struct sun4i_backend *backend,
 				    int layer, struct drm_plane *plane);
 void sun4i_backend_cleanup_layer(struct sun4i_backend *backend,
 				 int layer);
+
+int sun4i_writeback_init(struct sun4i_backend *backend,
+			 struct drm_device *drm, struct drm_crtc *crtc);
+void sun4i_writeback_load(struct sun4i_backend *backend);
+void sun4i_writeback_arm(struct sun4i_backend *backend);
+void sun4i_writeback_vblank(struct sun4i_backend *backend);
 
 #endif /* _SUN4I_BACKEND_H_ */

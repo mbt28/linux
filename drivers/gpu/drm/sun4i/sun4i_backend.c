@@ -66,11 +66,17 @@ static void sun4i_backend_commit(struct sunxi_engine *engine,
 				 struct drm_crtc *crtc,
 				 struct drm_atomic_commit *state)
 {
+	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
+
 	DRM_DEBUG_DRIVER("Committing changes\n");
+
+	sun4i_writeback_load(backend);
 
 	regmap_write(engine->regs, SUN4I_BACKEND_REGBUFFCTL_REG,
 		     SUN4I_BACKEND_REGBUFFCTL_AUTOLOAD_DIS |
 		     SUN4I_BACKEND_REGBUFFCTL_LOADCTL);
+
+	sun4i_writeback_arm(backend);
 }
 
 void sun4i_backend_layer_enable(struct sun4i_backend *backend,
@@ -613,6 +619,8 @@ static void sun4i_backend_vblank_quirk(struct sunxi_engine *engine)
 	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
 	struct sun4i_frontend *frontend = backend->frontend;
 
+	sun4i_writeback_vblank(backend);
+
 	if (!frontend)
 		return;
 
@@ -760,6 +768,18 @@ static struct sun4i_frontend *sun4i_backend_find_frontend(struct sun4i_drv *drv,
 	return ERR_PTR(-EINVAL);
 }
 
+static int sun4i_backend_writeback_init(struct sunxi_engine *engine,
+					struct drm_device *drm,
+					struct drm_crtc *crtc)
+{
+	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
+
+	if (!backend->quirks->has_writeback)
+		return 0;
+
+	return sun4i_writeback_init(backend, drm, crtc);
+}
+
 static const struct sunxi_engine_ops sun4i_backend_engine_ops = {
 	.atomic_begin			= sun4i_backend_atomic_begin,
 	.atomic_check			= sun4i_backend_atomic_check,
@@ -769,6 +789,7 @@ static const struct sunxi_engine_ops sun4i_backend_engine_ops = {
 	.disable_color_correction	= sun4i_backend_disable_color_correction,
 	.vblank_quirk			= sun4i_backend_vblank_quirk,
 	.mode_set			= sun4i_backend_mode_set,
+	.writeback_init			= sun4i_backend_writeback_init,
 };
 
 static const struct regmap_config sun4i_backend_regmap_config = {
@@ -1003,6 +1024,7 @@ static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.hwc_pattern_offset = SUNIV_BACKEND_HWCPATTERN_OFF,
 	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
 	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,
+	.has_writeback = true,
 };
 
 static const struct of_device_id sun4i_backend_of_table[] = {

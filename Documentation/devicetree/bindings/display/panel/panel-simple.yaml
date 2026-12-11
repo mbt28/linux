@@ -105,6 +105,8 @@ properties:
       - displaytech,dt050btft-pts
         # DLC Display Co. DLC1010GIG 10.1" WXGA TFT LCD Panel
       - dlc,dlc1010gig
+        # EastRising ER-TFT050-6 5.0" WVGA (800x480) IPS TFT LCD panel
+      - eastrising,er-tft050-6
         # Emerging Display Technology Corp. 3.5" QVGA TFT LCD panel
       - edt,et035012dm6
         # Emerging Display Technology Corp. 5.7" 24-bit VGA TFT LCD panel

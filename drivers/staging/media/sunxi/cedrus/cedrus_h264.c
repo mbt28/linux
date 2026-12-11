@@ -292,6 +292,12 @@ static void cedrus_write_scaling_lists(struct cedrus_ctx *ctx,
 			       sizeof(scaling->scaling_list_4x4));
 }
 
+static bool cedrus_h264_dram_pred_bufs(struct cedrus_ctx *ctx)
+{
+	return ctx->src_fmt.width > 2048 ||
+	       ctx->dev->quirks & CEDRUS_QUIRK_NO_PRED_SRAM;
+}
+
 static void cedrus_write_pred_weight_table(struct cedrus_ctx *ctx,
 					   struct cedrus_run *run)
 {
@@ -391,10 +397,19 @@ static int cedrus_set_params(struct cedrus_ctx *ctx,
 		     VE_H264_VLD_ADDR_FIRST | VE_H264_VLD_ADDR_VALID |
 		     VE_H264_VLD_ADDR_LAST);
 
-	if (ctx->src_fmt.width > 2048) {
-		cedrus_write(dev, VE_BUF_CTRL,
-			     VE_BUF_CTRL_INTRAPRED_MIXED_RAM |
-			     VE_BUF_CTRL_DBLK_MIXED_RAM);
+	if (cedrus_h264_dram_pred_bufs(ctx)) {
+		/*
+		 * Without internal SRAM, only the external placement
+		 * works: the mixed one decodes garbage at any width.
+		 */
+		if (dev->quirks & CEDRUS_QUIRK_NO_PRED_SRAM)
+			reg = VE_BUF_CTRL_INTRAPRED_EXT_RAM |
+			      VE_BUF_CTRL_DBLK_EXT_RAM;
+		else
+			reg = VE_BUF_CTRL_INTRAPRED_MIXED_RAM |
+			      VE_BUF_CTRL_DBLK_MIXED_RAM;
+
+		cedrus_write(dev, VE_BUF_CTRL, reg);
 		cedrus_write(dev, VE_DBLK_DRAM_BUF_ADDR,
 			     ctx->codec.h264.deblk_buf_dma);
 		cedrus_write(dev, VE_INTRAPRED_DRAM_BUF_ADDR,
@@ -626,7 +641,7 @@ static int cedrus_h264_start(struct cedrus_ctx *ctx)
 		goto err_pic_buf;
 	}
 
-	if (ctx->src_fmt.width > 2048) {
+	if (cedrus_h264_dram_pred_bufs(ctx)) {
 		/*
 		 * Formulas for deblock and intra prediction buffer sizes
 		 * are taken from CedarX source.

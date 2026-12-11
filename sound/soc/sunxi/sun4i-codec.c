@@ -341,6 +341,9 @@ struct sun4i_codec {
 
 	struct snd_dmaengine_dai_dma_data	capture_dma_data;
 	struct snd_dmaengine_dai_dma_data	playback_dma_data;
+
+	/* Sample rate of each direction, 0 if not configured */
+	unsigned int stream_rate[2];
 };
 
 static void sun4i_codec_start_playback(struct sun4i_codec *scodec)
@@ -491,10 +494,8 @@ static int sun4i_codec_prepare(struct snd_pcm_substream *substream,
 	return sun4i_codec_prepare_capture(substream, dai);
 }
 
-static unsigned long sun4i_codec_get_mod_freq(struct snd_pcm_hw_params *params)
+static unsigned long sun4i_codec_rate_to_mod_freq(unsigned int rate)
 {
-	unsigned int rate = params_rate(params);
-
 	switch (rate) {
 	case 176400:
 	case 88200:
@@ -519,6 +520,11 @@ static unsigned long sun4i_codec_get_mod_freq(struct snd_pcm_hw_params *params)
 	default:
 		return 0;
 	}
+}
+
+static unsigned long sun4i_codec_get_mod_freq(struct snd_pcm_hw_params *params)
+{
+	return sun4i_codec_rate_to_mod_freq(params_rate(params));
 }
 
 static int sun4i_codec_get_hw_rate(struct snd_pcm_hw_params *params)
@@ -655,15 +661,30 @@ static int sun4i_codec_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct sun4i_codec *scodec = snd_soc_card_get_drvdata(rtd->card);
 	unsigned long clk_freq;
+	unsigned int other_rate;
 	int ret, hwrate;
 
 	clk_freq = sun4i_codec_get_mod_freq(params);
 	if (!clk_freq)
 		return -EINVAL;
 
+	/*
+	 * Both directions run from the same module clock: do not retune it
+	 * under a stream of the other direction.
+	 */
+	other_rate = scodec->stream_rate[!substream->stream];
+	if (other_rate && sun4i_codec_rate_to_mod_freq(other_rate) != clk_freq) {
+		dev_err(scodec->dev,
+			"%u Hz needs a different clock than the %u Hz stream\n",
+			params_rate(params), other_rate);
+		return -EINVAL;
+	}
+
 	ret = clk_set_rate(scodec->clk_module, clk_freq);
 	if (ret)
 		return ret;
+
+	scodec->stream_rate[substream->stream] = params_rate(params);
 
 	hwrate = sun4i_codec_get_hw_rate(params);
 	if (hwrate < 0)
@@ -677,11 +698,45 @@ static int sun4i_codec_hw_params(struct snd_pcm_substream *substream,
 					     hwrate);
 }
 
+static const unsigned int sun4i_codec_rates_22579k[] = {
+	11025, 22050, 44100,
+};
+
+static const unsigned int sun4i_codec_rates_24576k[] = {
+	8000, 12000, 16000, 24000, 32000, 48000, 96000, 192000,
+};
+
+static const struct snd_pcm_hw_constraint_list sun4i_codec_rate_lists[] = {
+	{
+		.count = ARRAY_SIZE(sun4i_codec_rates_22579k),
+		.list = sun4i_codec_rates_22579k,
+	}, {
+		.count = ARRAY_SIZE(sun4i_codec_rates_24576k),
+		.list = sun4i_codec_rates_24576k,
+	},
+};
+
 static int sun4i_codec_startup(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct sun4i_codec *scodec = snd_soc_card_get_drvdata(rtd->card);
+	unsigned int other_rate = scodec->stream_rate[!substream->stream];
+	int ret;
+
+	/*
+	 * If the other direction is configured, offer only the rates that
+	 * its module clock rate can also serve.
+	 */
+	if (other_rate) {
+		bool is_24576k = sun4i_codec_rate_to_mod_freq(other_rate) == 24576000;
+
+		ret = snd_pcm_hw_constraint_list(substream->runtime, 0,
+						 SNDRV_PCM_HW_PARAM_RATE,
+						 &sun4i_codec_rate_lists[is_24576k]);
+		if (ret < 0)
+			return ret;
+	}
 
 	/*
 	 * Stop issuing DRQ when we have room for less than 16 samples
@@ -699,6 +754,7 @@ static void sun4i_codec_shutdown(struct snd_pcm_substream *substream,
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct sun4i_codec *scodec = snd_soc_card_get_drvdata(rtd->card);
 
+	scodec->stream_rate[substream->stream] = 0;
 	clk_disable_unprepare(scodec->clk_module);
 }
 

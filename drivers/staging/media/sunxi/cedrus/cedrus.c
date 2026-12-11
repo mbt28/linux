@@ -653,6 +653,13 @@ static const struct cedrus_variant sun50i_h6_cedrus_variant = {
 	.mod_rate	= 600000000,
 };
 
+static const struct cedrus_variant suniv_f1c100s_cedrus_variant = {
+	.capabilities	= CEDRUS_CAPABILITY_MPEG2_DEC |
+			  CEDRUS_CAPABILITY_H264_DEC,
+	.quirks		= CEDRUS_QUIRK_NO_PRED_SRAM,
+	.mod_rate	= 297000000,
+};
+
 static const struct of_device_id cedrus_dt_match[] = {
 	{
 		.compatible = "allwinner,sun4i-a10-video-engine",
@@ -701,6 +708,10 @@ static const struct of_device_id cedrus_dt_match[] = {
 	{
 		.compatible = "allwinner,sun50i-h616-video-engine",
 		.data = &sun50i_h6_cedrus_variant,
+	},
+	{
+		.compatible = "allwinner,suniv-f1c100s-video-engine",
+		.data = &suniv_f1c100s_cedrus_variant,
 	},
 	{ /* sentinel */ }
 };

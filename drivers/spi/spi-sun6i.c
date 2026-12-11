@@ -87,6 +87,8 @@
 #define SUN6I_BURST_CTL_CNT_DRM			BIT(28)
 #define SUN6I_BURST_CTL_CNT_QUAD_EN		BIT(29)
 
+#define SUN6I_DMA_MAX_BURST		8
+
 #define SUN6I_TXDATA_REG		0x200
 #define SUN6I_RXDATA_REG		0x300
 
@@ -101,6 +103,8 @@ struct sun6i_spi {
 	void __iomem		*base_addr;
 	dma_addr_t		dma_addr_rx;
 	dma_addr_t		dma_addr_tx;
+	u32			dma_burst_rx;
+	u32			dma_burst_tx;
 	struct clk		*hclk;
 	struct clk		*mclk;
 	struct reset_control	*rstc;
@@ -220,7 +224,7 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 			.direction = DMA_DEV_TO_MEM,
 			.src_addr = sspi->dma_addr_rx,
 			.src_addr_width = DMA_SLAVE_BUSWIDTH_1_BYTE,
-			.src_maxburst = 8,
+			.src_maxburst = sspi->dma_burst_rx,
 		};
 
 		dmaengine_slave_config(host->dma_rx, &rxconf);
@@ -242,7 +246,7 @@ static int sun6i_spi_prepare_dma(struct sun6i_spi *sspi,
 			.direction = DMA_MEM_TO_DEV,
 			.dst_addr = sspi->dma_addr_tx,
 			.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES,
-			.dst_maxburst = 8,
+			.dst_maxburst = sspi->dma_burst_tx,
 		};
 
 		dmaengine_slave_config(host->dma_tx, &txconf);
@@ -612,6 +616,17 @@ static int sun6i_spi_runtime_suspend(struct device *dev)
 	return 0;
 }
 
+/* The largest burst the DMA controller of @chan accepts, up to our own */
+static u32 sun6i_spi_dma_burst(struct dma_chan *chan)
+{
+	struct dma_slave_caps caps;
+
+	if (!dma_get_slave_caps(chan, &caps) && caps.max_burst)
+		return min(caps.max_burst, SUN6I_DMA_MAX_BURST);
+
+	return SUN6I_DMA_MAX_BURST;
+}
+
 static bool sun6i_spi_can_dma(struct spi_controller *host,
 			      struct spi_device *spi,
 			      struct spi_transfer *xfer)
@@ -715,6 +730,8 @@ static int sun6i_spi_probe(struct platform_device *pdev)
 	if (host->dma_tx && host->dma_rx) {
 		sspi->dma_addr_tx = mem->start + SUN6I_TXDATA_REG;
 		sspi->dma_addr_rx = mem->start + SUN6I_RXDATA_REG;
+		sspi->dma_burst_tx = sun6i_spi_dma_burst(host->dma_tx);
+		sspi->dma_burst_rx = sun6i_spi_dma_burst(host->dma_rx);
 		host->can_dma = sun6i_spi_can_dma;
 	}
 

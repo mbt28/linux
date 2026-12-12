@@ -34,6 +34,9 @@
 #define VE_ENGINE_DEC_H265			0x500
 
 #define VE_MODE					0x00
+#define VE_RESET				0x04
+
+#define VE_RESET_DECODER			BIT(0)
 
 #define VE_MODE_PIC_WIDTH_IS_4096		BIT(22)
 #define VE_MODE_PIC_WIDTH_MORE_2048		BIT(21)

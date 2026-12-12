@@ -35,6 +35,7 @@
 #define CEDRUS_CAPABILITY_VP8_DEC	BIT(4)
 #define CEDRUS_CAPABILITY_H265_10_DEC	BIT(5)
 #define CEDRUS_CAPABILITY_JPEG_DEC	BIT(6)
+#define CEDRUS_CAPABILITY_JPEG_ENC	BIT(7)
 
 /*
  * The engine has no internal SRAM for the deblocking filter and intra
@@ -120,6 +121,8 @@ struct cedrus_buffer {
 	} codec;
 };
 
+struct cedrus_enc_format;
+
 struct cedrus_ctx {
 	struct v4l2_fh			fh;
 	struct cedrus_dev		*dev;
@@ -131,6 +134,9 @@ struct cedrus_ctx {
 
 	struct v4l2_ctrl_handler	hdl;
 	struct v4l2_ctrl		**ctrls;
+
+	/* the stateful nodes' buffer counts: OUTPUT, CAPTURE */
+	u32				sequence[2];
 
 	union {
 		struct {
@@ -163,6 +169,11 @@ struct cedrus_ctx {
 		struct {
 			unsigned int	subsampling;
 		} jpeg;
+		struct {
+			const struct cedrus_enc_format	*fmt;
+			unsigned int	quality;
+			unsigned int	size;
+		} jpeg_enc;
 	} codec;
 };
 
@@ -182,6 +193,8 @@ struct cedrus_dec_ops {
 	void (*trigger)(struct cedrus_ctx *ctx);
 	unsigned int (*extra_cap_size)(struct cedrus_ctx *ctx,
 				       struct v4l2_pix_format *pix_fmt);
+	/* optional, after a job that ended well: from the interrupt handler */
+	void (*finish)(struct cedrus_ctx *ctx);
 };
 
 struct cedrus_variant {
@@ -190,9 +203,26 @@ struct cedrus_variant {
 	unsigned int	mod_rate;
 };
 
+/*
+ * A video node of its own on the decoders' m2m device, so that its jobs
+ * take turns with theirs on the engine. The m2m core registers one media
+ * controller topology per m2m device, the decoders'; such a node brings
+ * its own: source, processing and sink entities and an interface.
+ */
+struct cedrus_node {
+	struct video_device		vfd;
+	struct media_pad		source_pad;
+	struct media_entity		proc;
+	struct media_pad		proc_pads[2];
+	struct media_entity		sink;
+	struct media_pad		sink_pad;
+	struct media_intf_devnode	*intf_devnode;
+};
+
 struct cedrus_dev {
 	struct v4l2_device	v4l2_dev;
 	struct video_device	vfd;
+	struct cedrus_node	enc_node;
 	struct media_device	mdev;
 	struct media_pad	pad[2];
 	struct platform_device	*pdev;
@@ -224,6 +254,13 @@ extern struct cedrus_dec_ops cedrus_dec_ops_h264;
 extern struct cedrus_dec_ops cedrus_dec_ops_h265;
 extern struct cedrus_dec_ops cedrus_dec_ops_vp8;
 extern struct cedrus_dec_ops cedrus_dec_ops_jpeg;
+
+int cedrus_node_register(struct cedrus_dev *dev, struct cedrus_node *node,
+			 u32 function);
+void cedrus_node_unregister(struct cedrus_node *node);
+
+int cedrus_enc_register(struct cedrus_dev *dev);
+void cedrus_enc_unregister(struct cedrus_dev *dev);
 
 static inline void cedrus_write(struct cedrus_dev *dev, u32 reg, u32 val)
 {

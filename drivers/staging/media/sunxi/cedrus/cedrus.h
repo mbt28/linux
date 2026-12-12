@@ -36,6 +36,7 @@
 #define CEDRUS_CAPABILITY_H265_10_DEC	BIT(5)
 #define CEDRUS_CAPABILITY_JPEG_DEC	BIT(6)
 #define CEDRUS_CAPABILITY_JPEG_ENC	BIT(7)
+#define CEDRUS_CAPABILITY_ROTATE	BIT(8)
 
 /*
  * The engine has no internal SRAM for the deblocking filter and intra
@@ -174,6 +175,9 @@ struct cedrus_ctx {
 			unsigned int	quality;
 			unsigned int	size;
 		} jpeg_enc;
+		struct {
+			unsigned int	angle;
+		} rotate;
 	} codec;
 };
 
@@ -223,6 +227,7 @@ struct cedrus_dev {
 	struct v4l2_device	v4l2_dev;
 	struct video_device	vfd;
 	struct cedrus_node	enc_node;
+	struct cedrus_node	rotate_node;
 	struct media_device	mdev;
 	struct media_pad	pad[2];
 	struct platform_device	*pdev;
@@ -261,6 +266,12 @@ void cedrus_node_unregister(struct cedrus_node *node);
 
 int cedrus_enc_register(struct cedrus_dev *dev);
 void cedrus_enc_unregister(struct cedrus_dev *dev);
+int cedrus_rotate_register(struct cedrus_dev *dev);
+void cedrus_rotate_unregister(struct cedrus_dev *dev);
+
+/* the queue operations of the nodes that take raw pictures */
+extern const struct vb2_ops cedrus_raw_qops;
+void cedrus_raw_job_start(struct cedrus_ctx *ctx, struct cedrus_run *run);
 
 static inline void cedrus_write(struct cedrus_dev *dev, u32 reg, u32 val)
 {

@@ -118,6 +118,17 @@
 			#size-cells = <0>;
 		};
 
+		tvd: video-decoder@1c0b000 {
+			compatible = "allwinner,suniv-f1c100s-tvd";
+			reg = <0x01c0b000 0x1000>;
+			interrupts = <27>;
+			clocks = <&ccu CLK_BUS_TVD>, <&ccu CLK_TVD>,
+				 <&ccu CLK_DRAM_TVD>;
+			clock-names = "bus", "mod", "ram";
+			resets = <&ccu RST_BUS_TVD>;
+			status = "disabled";
+		};
+
 		tcon0: lcd-controller@1c0c000 {
 			compatible = "allwinner,suniv-f1c100s-tcon";
 			reg = <0x01c0c000 0x1000>;

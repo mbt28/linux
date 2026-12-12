@@ -949,6 +949,14 @@ T:	git git://linuxtv.org/media.git
 F:	Documentation/devicetree/bindings/media/allwinner,suniv-f1c100s-deinterlace.yaml
 F:	drivers/media/platform/sunxi/suniv-di/
 
+ALLWINNER F1C100S TV DECODER DRIVER
+M:	Mehmet Tekbaş <btekbas@gmail.com>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+T:	git git://linuxtv.org/media.git
+F:	Documentation/devicetree/bindings/media/allwinner,suniv-f1c100s-tvd.yaml
+F:	drivers/media/platform/sunxi/suniv-tvd/
+
 ALLWINNER HARDWARE SPINLOCK SUPPORT
 M:	Wilken Gottwalt <wilken.gottwalt@posteo.net>
 S:	Maintained

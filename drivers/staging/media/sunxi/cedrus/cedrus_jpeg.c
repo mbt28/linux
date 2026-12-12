@@ -196,6 +196,29 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 		return -EINVAL;
 	}
 
+	/*
+	 * Motion JPEG frames often leave out the Huffman tables (AVI MJPEG,
+	 * many webcams) and mean the example tables of ITU-T T.81 Annex K.3.
+	 * The tables are indexed class << 1 | id: DC luma, DC chroma,
+	 * AC luma, AC chroma.
+	 */
+	for (index = 0; index < ARRAY_SIZE(huffman_tables); index++) {
+		static const struct {
+			const u8 *table;
+			u32 length;
+		} standard[] = {
+			{ v4l2_jpeg_ref_table_luma_dc_ht, V4L2_JPEG_REF_HT_DC_LEN },
+			{ v4l2_jpeg_ref_table_chroma_dc_ht, V4L2_JPEG_REF_HT_DC_LEN },
+			{ v4l2_jpeg_ref_table_luma_ac_ht, V4L2_JPEG_REF_HT_AC_LEN },
+			{ v4l2_jpeg_ref_table_chroma_ac_ht, V4L2_JPEG_REF_HT_AC_LEN },
+		};
+
+		if (huffman_tables[index].start)
+			continue;
+		huffman_tables[index].start = (u8 *)standard[index].table;
+		huffman_tables[index].length = standard[index].length;
+	}
+
 	width = header.frame.width;
 	height = header.frame.height;
 	if (width > 2048 || height > 2048) {

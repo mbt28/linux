@@ -686,6 +686,13 @@ static int cedrus_probe(struct platform_device *pdev)
 				  ret);
 	}
 
+	if (dev->capabilities & CEDRUS_CAPABILITY_ROTATE) {
+		ret = cedrus_rotate_register(dev);
+		if (ret)
+			v4l2_warn(&dev->v4l2_dev,
+				  "Failed to register the rotation: %d\n", ret);
+	}
+
 	return 0;
 
 err_m2m_mc:
@@ -708,6 +715,7 @@ static void cedrus_remove(struct platform_device *pdev)
 	struct cedrus_dev *dev = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&dev->watchdog_work);
+	cedrus_rotate_unregister(dev);
 	cedrus_enc_unregister(dev);
 	if (media_devnode_is_registered(dev->mdev.devnode)) {
 		media_device_unregister(&dev->mdev);
@@ -824,7 +832,8 @@ static const struct cedrus_variant suniv_f1c100s_cedrus_variant = {
 	.capabilities	= CEDRUS_CAPABILITY_MPEG2_DEC |
 			  CEDRUS_CAPABILITY_H264_DEC |
 			  CEDRUS_CAPABILITY_JPEG_DEC |
-			  CEDRUS_CAPABILITY_JPEG_ENC,
+			  CEDRUS_CAPABILITY_JPEG_ENC |
+			  CEDRUS_CAPABILITY_ROTATE,
 	.quirks		= CEDRUS_QUIRK_NO_PRED_SRAM |
 			  CEDRUS_QUIRK_RESET_ON_CODEC_CHANGE,
 	.mod_rate	= 297000000,

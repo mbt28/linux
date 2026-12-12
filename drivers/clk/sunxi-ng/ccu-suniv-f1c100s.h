@@ -16,7 +16,7 @@
 #define CLK_PLL_AUDIO_2X	3
 #define CLK_PLL_AUDIO_4X	4
 #define CLK_PLL_AUDIO_8X	5
-#define CLK_PLL_VIDEO		6
+/* CLK_PLL_VIDEO is exported to the DT */
 #define CLK_PLL_VIDEO_2X	7
 #define CLK_PLL_VE		8
 #define CLK_PLL_DDR0		9

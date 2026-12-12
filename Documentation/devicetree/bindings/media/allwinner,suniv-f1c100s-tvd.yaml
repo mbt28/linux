@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/allwinner,suniv-f1c100s-tvd.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Allwinner F1C100s TV Decoder
+
+maintainers:
+  - Mehmet Tekbaş <btekbas@gmail.com>
+
+description:
+  The TV decoder of the Allwinner F1C100s family (F1C100s, F1C200s)
+  digitises a composite video (CVBS) signal from one of its two analog
+  inputs, TVIN0 and TVIN1, decodes PAL or NTSC and writes the frames to
+  memory. The inputs are dedicated pins, without a pin multiplexer. The
+  module clock must run at 27 MHz.
+
+properties:
+  compatible:
+    const: allwinner,suniv-f1c100s-tvd
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: Bus clock
+      - description: Module clock
+      - description: DRAM clock
+
+  clock-names:
+    items:
+      - const: bus
+      - const: mod
+      - const: ram
+
+  resets:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/suniv-ccu-f1c100s.h>
+    #include <dt-bindings/reset/suniv-ccu-f1c100s.h>
+
+    video-decoder@1c0b000 {
+        compatible = "allwinner,suniv-f1c100s-tvd";
+        reg = <0x01c0b000 0x1000>;
+        interrupts = <27>;
+        clocks = <&ccu CLK_BUS_TVD>, <&ccu CLK_TVD>, <&ccu CLK_DRAM_TVD>;
+        clock-names = "bus", "mod", "ram";
+        resets = <&ccu RST_BUS_TVD>;
+    };
+
+...

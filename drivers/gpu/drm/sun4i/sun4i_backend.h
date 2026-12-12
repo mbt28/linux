@@ -144,6 +144,8 @@
 #define SUN4I_BACKEND_IYUVLINEWIDTH_REG(c)	(0x940 + (0x4 * (c)))
 
 #define SUN4I_BACKEND_YGCOEF_REG(c)		(0x950 + (0x4 * (c)))
+#define SUN4I_BACKEND_COEF_MASK				GENMASK(15, 0)
+#define SUNIV_BACKEND_COEF_OCSC_MASK			GENMASK(28, 16)
 #define SUN4I_BACKEND_YGCONS_REG		0x95c
 #define SUN4I_BACKEND_URCOEF_REG(c)		(0x960 + (0x4 * (c)))
 #define SUN4I_BACKEND_URCONS_REG		0x96c
@@ -202,6 +204,12 @@ struct sun4i_backend_quirks {
 	 * register holds its low 32 bits)
 	 */
 	bool has_yuv_addr_in_bits;
+
+	/*
+	 * the output colour space conversion is enabled in MODCTL and uses
+	 * the upper halves of the YUV input coefficient registers
+	 */
+	bool has_ocsc_in_coef_high;
 
 	/*
 	 * Offsets and size of the hardware cursor's pattern and palette

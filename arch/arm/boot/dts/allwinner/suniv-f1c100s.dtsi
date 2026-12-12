@@ -104,6 +104,20 @@
 			#size-cells = <0>;
 		};
 
+		tve: tv-encoder@1c0a000 {
+			compatible = "allwinner,suniv-f1c100s-tv-encoder";
+			reg = <0x01c0a000 0x1000>;
+			clocks = <&ccu CLK_BUS_TVE>;
+			resets = <&ccu RST_BUS_TVE>;
+			status = "disabled";
+
+			port {
+				tve_in_tcon0: endpoint {
+					remote-endpoint = <&tcon0_out_tve>;
+				};
+			};
+		};
+
 		tcon0: lcd-controller@1c0c000 {
 			compatible = "allwinner,suniv-f1c100s-tcon";
 			reg = <0x01c0c000 0x1000>;
@@ -136,6 +150,12 @@
 					#address-cells = <1>;
 					#size-cells = <0>;
 					reg = <1>;
+
+					tcon0_out_tve: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&tve_in_tcon0>;
+						allwinner,tcon-channel = <1>;
+					};
 				};
 			};
 		};

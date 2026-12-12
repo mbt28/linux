@@ -32,10 +32,9 @@
 #include "cedrus_hw.h"
 #include "cedrus_regs.h"
 
-int cedrus_engine_enable(struct cedrus_ctx *ctx)
+void cedrus_engine_reset_on_change(struct cedrus_ctx *ctx)
 {
 	struct cedrus_dev *dev = ctx->dev;
-	u32 reg = 0;
 
 	/*
 	 * The MPEG engine decodes MPEG-2 and JPEG and keeps state from one
@@ -51,6 +50,13 @@ int cedrus_engine_enable(struct cedrus_ctx *ctx)
 		udelay(10);
 		dev->last_codec = ctx->current_codec;
 	}
+}
+
+int cedrus_engine_enable(struct cedrus_ctx *ctx)
+{
+	u32 reg = 0;
+
+	cedrus_engine_reset_on_change(ctx);
 
 	/*
 	 * FIXME: This is only valid on 32-bits DDR's, we should test
@@ -185,10 +191,13 @@ static irqreturn_t cedrus_irq(int irq, void *data)
 	ctx->current_codec->irq_disable(ctx);
 	ctx->current_codec->irq_clear(ctx);
 
-	if (status == CEDRUS_IRQ_ERROR)
+	if (status == CEDRUS_IRQ_ERROR) {
 		state = VB2_BUF_STATE_ERROR;
-	else
+	} else {
 		state = VB2_BUF_STATE_DONE;
+		if (ctx->current_codec->finish)
+			ctx->current_codec->finish(ctx);
+	}
 
 	v4l2_m2m_buf_done_and_job_finish(ctx->dev->m2m_dev, ctx->fh.m2m_ctx,
 					 state);

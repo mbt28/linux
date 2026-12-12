@@ -12,7 +12,9 @@ maintainers:
 
 properties:
   compatible:
-    const: allwinner,sun4i-a10-tv-encoder
+    enum:
+      - allwinner,sun4i-a10-tv-encoder
+      - allwinner,suniv-f1c100s-tv-encoder
 
   reg:
     maxItems: 1

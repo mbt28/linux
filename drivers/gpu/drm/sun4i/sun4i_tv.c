@@ -78,6 +78,13 @@
 #define SUN4I_TVE_DETECT_STA_CONNECTED			1
 #define SUN4I_TVE_DETECT_STA_GROUND			2
 
+#define SUN4I_TVE_VSYNC_NUM_REG		0x104
+#define SUN4I_TVE_VSYNC_NUM_6_EQ_PULSES		BIT(0)
+
+#define SUN4I_TVE_NOTCH_FREQ_REG	0x108
+#define SUN4I_TVE_NOTCH_FREQ_3_58_MHZ		2
+#define SUN4I_TVE_NOTCH_FREQ_4_43_MHZ		5
+
 #define SUN4I_TVE_CB_CR_LVL_REG		0x10c
 #define SUN4I_TVE_CB_CR_LVL_CR_BURST(x)		((x) << 8)
 #define SUN4I_TVE_CB_CR_LVL_CB_BURST(x)		(x)
@@ -147,6 +154,8 @@ struct tv_mode {
 
 	u32		mode;
 	u32		chroma_freq;
+	u16		lines;
+	u8		notch_freq;
 	u16		back_porch;
 	u16		front_porch;
 	u16		vblank_level;
@@ -225,6 +234,8 @@ static const struct tv_mode tv_modes[] = {
 		.tv_mode	= DRM_MODE_TV_MODE_NTSC,
 		.mode		= SUN4I_TVE_CFG0_RES_480i,
 		.chroma_freq	= 0x21f07c1f,
+		.lines		= 525,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_3_58_MHZ,
 		.yc_en		= true,
 		.dac3_en	= true,
 		.dac_bit25_en	= true,
@@ -240,9 +251,66 @@ static const struct tv_mode tv_modes[] = {
 		.resync_params	= &ntsc_resync_parameters,
 	},
 	{
+		.tv_mode	= DRM_MODE_TV_MODE_NTSC_443,
+		.mode		= SUN4I_TVE_CFG0_RES_480i,
+		.chroma_freq	= 0x2a098acb,
+		.lines		= 525,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_4_43_MHZ,
+		.yc_en		= true,
+		.dac3_en	= true,
+		.dac_bit25_en	= true,
+
+		.back_porch	= 118,
+		.front_porch	= 32,
+
+		.vblank_level	= 240,
+
+		.color_gains	= &ntsc_color_gains,
+		.burst_levels	= &ntsc_burst_levels,
+		.video_levels	= &ntsc_video_levels,
+		.resync_params	= &ntsc_resync_parameters,
+	},
+	{
+		/* the PAL mode, with the 525-line timing and levels */
+		.tv_mode	= DRM_MODE_TV_MODE_PAL_M,
+		.mode		= SUN4I_TVE_CFG0_RES_576i,
+		.chroma_freq	= 0x21e6efe3,
+		.lines		= 525,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_3_58_MHZ,
+
+		.back_porch	= 118,
+		.front_porch	= 32,
+
+		.vblank_level	= 240,
+
+		.color_gains	= &pal_color_gains,
+		.burst_levels	= &pal_burst_levels,
+		.video_levels	= &ntsc_video_levels,
+		.resync_params	= &ntsc_resync_parameters,
+	},
+	{
+		.tv_mode	= DRM_MODE_TV_MODE_PAL_N,
+		.mode		= SUN4I_TVE_CFG0_RES_576i,
+		.chroma_freq	= 0x21f69446,
+		.lines		= 625,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_3_58_MHZ,
+
+		.back_porch	= 138,
+		.front_porch	= 24,
+
+		.vblank_level	= 252,
+
+		.color_gains	= &pal_color_gains,
+		.burst_levels	= &pal_burst_levels,
+		.video_levels	= &pal_video_levels,
+		.resync_params	= &pal_resync_parameters,
+	},
+	{
 		.tv_mode	= DRM_MODE_TV_MODE_PAL,
 		.mode		= SUN4I_TVE_CFG0_RES_576i,
 		.chroma_freq	= 0x2a098acb,
+		.lines		= 625,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_4_43_MHZ,
 
 		.back_porch	= 138,
 		.front_porch	= 24,
@@ -329,6 +397,15 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		     SUN4I_TVE_CFG0_DAC_CONTROL_54M |
 		     SUN4I_TVE_CFG0_CORE_DATAPATH_54M |
 		     SUN4I_TVE_CFG0_CORE_CONTROL_54M);
+
+	/*
+	 * The standard sets the number of equalising pulses and the luma
+	 * notch, which follow the line count and the subcarrier: the PAL
+	 * mode with 525 lines, the NTSC mode with a 4.43 MHz subcarrier.
+	 */
+	regmap_write(tv->regs, SUN4I_TVE_VSYNC_NUM_REG,
+		     tv_mode->lines == 625 ? SUN4I_TVE_VSYNC_NUM_6_EQ_PULSES : 0);
+	regmap_write(tv->regs, SUN4I_TVE_NOTCH_FREQ_REG, tv_mode->notch_freq);
 
 	/* Configure the DAC for a composite output */
 	regmap_write(tv->regs, SUN4I_TVE_DAC0_REG,
@@ -531,7 +608,10 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 
 	ret = drm_mode_create_tv_properties(drm,
 					    BIT(DRM_MODE_TV_MODE_NTSC) |
-					    BIT(DRM_MODE_TV_MODE_PAL));
+					    BIT(DRM_MODE_TV_MODE_NTSC_443) |
+					    BIT(DRM_MODE_TV_MODE_PAL) |
+					    BIT(DRM_MODE_TV_MODE_PAL_M) |
+					    BIT(DRM_MODE_TV_MODE_PAL_N));
 	if (ret)
 		goto err_cleanup_connector;
 

@@ -38,11 +38,35 @@ static const u32 sunxi_rgb2yuv_coef[12] = {
 	0x000001c1, 0x00003e88, 0x00003fb8, 0x00000808
 };
 
+/*
+ * The same conversion for the F1C100s, whose output conversion takes its
+ * inputs in the G, R, B order of the YUV input coefficients
+ */
+static const u32 suniv_rgb2yuv_coef[12] = {
+	0x00000204, 0x00000107, 0x00000064, 0x00000108,
+	0x00001ed6, 0x00001f69, 0x000001c1, 0x00000808,
+	0x00001e88, 0x000001c1, 0x00001fb8, 0x00000808
+};
+
 static void sun4i_backend_apply_color_correction(struct sunxi_engine *engine)
 {
+	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
 	int i;
 
 	DRM_DEBUG_DRIVER("Applying RGB to YUV color correction\n");
+
+	if (backend->quirks->has_ocsc_in_coef_high) {
+		for (i = 0; i < ARRAY_SIZE(suniv_rgb2yuv_coef); i++)
+			regmap_update_bits(engine->regs,
+					   SUN4I_BACKEND_YGCOEF_REG(i),
+					   SUNIV_BACKEND_COEF_OCSC_MASK,
+					   suniv_rgb2yuv_coef[i] << 16);
+
+		regmap_update_bits(engine->regs, SUN4I_BACKEND_MODCTL_REG,
+				   SUN4I_BACKEND_MODCTL_OCSC_EN,
+				   SUN4I_BACKEND_MODCTL_OCSC_EN);
+		return;
+	}
 
 	/* Set color correction */
 	regmap_write(engine->regs, SUN4I_BACKEND_OCCTL_REG,
@@ -55,7 +79,15 @@ static void sun4i_backend_apply_color_correction(struct sunxi_engine *engine)
 
 static void sun4i_backend_disable_color_correction(struct sunxi_engine *engine)
 {
+	struct sun4i_backend *backend = engine_to_sun4i_backend(engine);
+
 	DRM_DEBUG_DRIVER("Disabling color correction\n");
+
+	if (backend->quirks->has_ocsc_in_coef_high) {
+		regmap_update_bits(engine->regs, SUN4I_BACKEND_MODCTL_REG,
+				   SUN4I_BACKEND_MODCTL_OCSC_EN, 0);
+		return;
+	}
 
 	/* Disable color correction */
 	regmap_update_bits(engine->regs, SUN4I_BACKEND_OCCTL_REG,
@@ -202,10 +234,11 @@ static int sun4i_backend_update_yuv_format(struct sun4i_backend *backend,
 	u32 val = SUN4I_BACKEND_IYUVCTL_EN;
 	int i;
 
+	/* the upper halves can hold the output conversion: keep them */
 	for (i = 0; i < ARRAY_SIZE(sunxi_bt601_yuv2rgb_coef); i++)
-		regmap_write(backend->engine.regs,
-			     SUN4I_BACKEND_YGCOEF_REG(i),
-			     coef[i]);
+		regmap_update_bits(backend->engine.regs,
+				   SUN4I_BACKEND_YGCOEF_REG(i),
+				   SUN4I_BACKEND_COEF_MASK, coef[i]);
 
 	/*
 	 * We should do that only for a single plane, but the
@@ -1024,6 +1057,7 @@ static const struct sun4i_backend_quirks sun9i_backend_quirks = {
 static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.no_4444_formats = true,
 	.has_yuv_addr_in_bits = true,
+	.has_ocsc_in_coef_high = true,
 	.hwc_pattern_offset = SUNIV_BACKEND_HWCPATTERN_OFF,
 	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
 	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,

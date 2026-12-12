@@ -19,6 +19,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
@@ -33,7 +34,23 @@
 
 int cedrus_engine_enable(struct cedrus_ctx *ctx)
 {
+	struct cedrus_dev *dev = ctx->dev;
 	u32 reg = 0;
+
+	/*
+	 * The MPEG engine decodes MPEG-2 and JPEG and keeps state from one
+	 * job to the next. On the F1C100s every JPEG after an MPEG-2 stream
+	 * fails until the engine is reset. Reset it when the codec changes;
+	 * a stream of one codec never pays for it.
+	 */
+	if ((dev->quirks & CEDRUS_QUIRK_RESET_ON_CODEC_CHANGE) &&
+	    dev->last_codec != ctx->current_codec) {
+		cedrus_write(dev, VE_RESET, VE_RESET_DECODER);
+		udelay(10);
+		cedrus_write(dev, VE_RESET, 0);
+		udelay(10);
+		dev->last_codec = ctx->current_codec;
+	}
 
 	/*
 	 * FIXME: This is only valid on 32-bits DDR's, we should test
@@ -193,6 +210,8 @@ void cedrus_watchdog(struct work_struct *work)
 
 	v4l2_err(&dev->v4l2_dev, "frame processing timed out!\n");
 	reset_control_reset(dev->rstc);
+	/* The bus reset leaves the engine as it is: reset it for the next job */
+	dev->last_codec = NULL;
 	v4l2_m2m_buf_done_and_job_finish(ctx->dev->m2m_dev, ctx->fh.m2m_ctx,
 					 VB2_BUF_STATE_ERROR);
 }

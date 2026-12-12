@@ -41,6 +41,7 @@
  * prediction data, so both buffers must be in DRAM at every width.
  */
 #define CEDRUS_QUIRK_NO_PRED_SRAM	BIT(0)
+#define CEDRUS_QUIRK_RESET_ON_CODEC_CHANGE	BIT(1)
 
 enum cedrus_irq_status {
 	CEDRUS_IRQ_NONE,
@@ -207,6 +208,9 @@ struct cedrus_dev {
 	struct clk		*ram_clk;
 
 	struct reset_control	*rstc;
+
+	/* The codec of the last job, see cedrus_engine_enable() */
+	const struct cedrus_dec_ops	*last_codec;
 
 	unsigned int		capabilities;
 	unsigned int		quirks;

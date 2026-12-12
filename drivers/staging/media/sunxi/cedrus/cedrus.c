@@ -445,6 +445,153 @@ static const struct v4l2_m2m_ops cedrus_m2m_ops = {
 	.device_run	= cedrus_device_run,
 };
 
+static int cedrus_node_add_entity(struct cedrus_node *node,
+				  struct media_entity *entity, const char *suffix,
+				  struct media_pad *pads, unsigned int num_pads,
+				  u32 function)
+{
+	struct media_device *mdev = node->vfd.v4l2_dev->mdev;
+	int ret;
+
+	entity->obj_type = MEDIA_ENTITY_TYPE_BASE;
+	entity->function = function;
+	if (function == MEDIA_ENT_F_IO_V4L) {
+		entity->info.dev.major = VIDEO_MAJOR;
+		entity->info.dev.minor = node->vfd.minor;
+	}
+	entity->name = devm_kasprintf(mdev->dev, GFP_KERNEL, "%s-%s",
+				      node->vfd.name, suffix);
+	if (!entity->name)
+		return -ENOMEM;
+
+	ret = media_entity_pads_init(entity, num_pads, pads);
+	if (ret)
+		return ret;
+
+	return media_device_register_entity(mdev, entity);
+}
+
+static void cedrus_node_remove_entities(struct cedrus_node *node)
+{
+	struct media_entity *entity[] = {
+		&node->sink, &node->proc, &node->vfd.entity
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(entity); i++) {
+		media_entity_remove_links(entity[i]);
+		media_device_unregister_entity(entity[i]);
+		media_entity_cleanup(entity[i]);
+	}
+}
+
+/* as v4l2_m2m_register_media_controller() does for the m2m device's node */
+static int cedrus_node_attach(struct cedrus_node *node, u32 function)
+{
+	struct media_device *mdev = node->vfd.v4l2_dev->mdev;
+	struct media_link *link;
+	int ret;
+
+	node->source_pad.flags = MEDIA_PAD_FL_SOURCE;
+	node->proc_pads[0].flags = MEDIA_PAD_FL_SINK;
+	node->proc_pads[1].flags = MEDIA_PAD_FL_SOURCE;
+	node->sink_pad.flags = MEDIA_PAD_FL_SINK;
+
+	ret = cedrus_node_add_entity(node, &node->vfd.entity, "source",
+				     &node->source_pad, 1, MEDIA_ENT_F_IO_V4L);
+	if (!ret)
+		ret = cedrus_node_add_entity(node, &node->proc, "proc",
+					     node->proc_pads, 2, function);
+	if (!ret)
+		ret = cedrus_node_add_entity(node, &node->sink, "sink",
+					     &node->sink_pad, 1,
+					     MEDIA_ENT_F_IO_V4L);
+	if (!ret)
+		ret = media_create_pad_link(&node->vfd.entity, 0, &node->proc, 0,
+					    MEDIA_LNK_FL_IMMUTABLE |
+					    MEDIA_LNK_FL_ENABLED);
+	if (!ret)
+		ret = media_create_pad_link(&node->proc, 1, &node->sink, 0,
+					    MEDIA_LNK_FL_IMMUTABLE |
+					    MEDIA_LNK_FL_ENABLED);
+	if (ret)
+		goto err_entities;
+
+	node->intf_devnode = media_devnode_create(mdev, MEDIA_INTF_T_V4L_VIDEO,
+						  0, VIDEO_MAJOR,
+						  node->vfd.minor);
+	if (!node->intf_devnode) {
+		ret = -ENOMEM;
+		goto err_entities;
+	}
+
+	link = media_create_intf_link(&node->vfd.entity,
+				      &node->intf_devnode->intf,
+				      MEDIA_LNK_FL_IMMUTABLE |
+				      MEDIA_LNK_FL_ENABLED);
+	if (link)
+		link = media_create_intf_link(&node->sink,
+					      &node->intf_devnode->intf,
+					      MEDIA_LNK_FL_IMMUTABLE |
+					      MEDIA_LNK_FL_ENABLED);
+	if (!link) {
+		ret = -ENOMEM;
+		goto err_devnode;
+	}
+
+	return 0;
+
+err_devnode:
+	media_devnode_remove(node->intf_devnode);
+err_entities:
+	cedrus_node_remove_entities(node);
+
+	return ret;
+}
+
+/*
+ * Register a node whose fops, ioctl_ops and name the caller has set, with
+ * its media controller entities of the given processing function.
+ */
+int cedrus_node_register(struct cedrus_dev *dev, struct cedrus_node *node,
+			 u32 function)
+{
+	struct video_device *vfd = &node->vfd;
+	int ret;
+
+	vfd->vfl_dir = VFL_DIR_M2M;
+	vfd->device_caps = V4L2_CAP_VIDEO_M2M | V4L2_CAP_STREAMING;
+	vfd->release = video_device_release_empty;
+	vfd->lock = &dev->dev_mutex;
+	vfd->v4l2_dev = &dev->v4l2_dev;
+	video_set_drvdata(vfd, dev);
+
+	ret = video_register_device(vfd, VFL_TYPE_VIDEO, -1);
+	if (ret)
+		return ret;
+
+	ret = cedrus_node_attach(node, function);
+	if (ret) {
+		video_unregister_device(vfd);
+		return ret;
+	}
+
+	v4l2_info(&dev->v4l2_dev, "%s registered as /dev/video%d\n",
+		  vfd->name, vfd->num);
+
+	return 0;
+}
+
+void cedrus_node_unregister(struct cedrus_node *node)
+{
+	if (!video_is_registered(&node->vfd))
+		return;
+
+	media_devnode_remove(node->intf_devnode);
+	cedrus_node_remove_entities(node);
+	video_unregister_device(&node->vfd);
+}
+
 static const struct media_device_ops cedrus_m2m_media_ops = {
 	.req_validate	= cedrus_request_validate,
 	.req_queue	= v4l2_m2m_request_queue,
@@ -530,6 +677,15 @@ static int cedrus_probe(struct platform_device *pdev)
 		goto err_m2m_mc;
 	}
 
+	/* a second node on the same engine; the decoders work without it */
+	if (dev->capabilities & CEDRUS_CAPABILITY_JPEG_ENC) {
+		ret = cedrus_enc_register(dev);
+		if (ret)
+			v4l2_warn(&dev->v4l2_dev,
+				  "Failed to register the JPEG encoder: %d\n",
+				  ret);
+	}
+
 	return 0;
 
 err_m2m_mc:
@@ -552,6 +708,7 @@ static void cedrus_remove(struct platform_device *pdev)
 	struct cedrus_dev *dev = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&dev->watchdog_work);
+	cedrus_enc_unregister(dev);
 	if (media_devnode_is_registered(dev->mdev.devnode)) {
 		media_device_unregister(&dev->mdev);
 		v4l2_m2m_unregister_media_controller(dev->m2m_dev);
@@ -666,7 +823,8 @@ static const struct cedrus_variant sun50i_h6_cedrus_variant = {
 static const struct cedrus_variant suniv_f1c100s_cedrus_variant = {
 	.capabilities	= CEDRUS_CAPABILITY_MPEG2_DEC |
 			  CEDRUS_CAPABILITY_H264_DEC |
-			  CEDRUS_CAPABILITY_JPEG_DEC,
+			  CEDRUS_CAPABILITY_JPEG_DEC |
+			  CEDRUS_CAPABILITY_JPEG_ENC,
 	.quirks		= CEDRUS_QUIRK_NO_PRED_SRAM |
 			  CEDRUS_QUIRK_RESET_ON_CODEC_CHANGE,
 	.mod_rate	= 297000000,

@@ -432,10 +432,15 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		     SUN4I_TVE_PORCH_BACK(tv_mode->back_porch) |
 		     SUN4I_TVE_PORCH_FRONT(tv_mode->front_porch));
 
-	/* Set the lines setup */
+	/*
+	 * Set the lines setup. The line number is that of two fields: for
+	 * a progressive mode, twice its lines, which leaves out the half
+	 * line that interlaces the fields.
+	 */
 	regmap_write(tv->regs, SUN4I_TVE_LINE_REG,
 		     SUN4I_TVE_LINE_FIRST(22) |
-		     SUN4I_TVE_LINE_NUMBER(mode->vtotal));
+		     SUN4I_TVE_LINE_NUMBER(mode->flags & DRM_MODE_FLAG_INTERLACE ?
+					   mode->vtotal : mode->vtotal * 2));
 
 	regmap_write(tv->regs, SUN4I_TVE_LEVEL_REG,
 		     SUN4I_TVE_LEVEL_BLANK(tv_mode->video_levels->blank) |
@@ -494,14 +499,72 @@ static const struct drm_encoder_funcs sun4i_tv_funcs = {
 	.destroy = drm_encoder_cleanup,
 };
 
+static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
+				 struct drm_crtc_state *crtc_state,
+				 struct drm_connector_state *conn_state)
+{
+	const struct drm_display_mode *mode = &crtc_state->mode;
+	const struct tv_mode *tv_mode =
+		sun4i_tv_find_tv_by_mode(conn_state->tv.mode);
+
+	if (!tv_mode)
+		return -EINVAL;
+
+	if (mode->flags & DRM_MODE_FLAG_INTERLACE) {
+		if (mode->vtotal != tv_mode->lines)
+			return -EINVAL;
+	} else if (mode->vtotal != tv_mode->lines / 2) {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static const struct drm_encoder_helper_funcs sun4i_tv_helper_funcs = {
+	.atomic_check	= sun4i_tv_atomic_check,
 	.atomic_disable	= sun4i_tv_disable,
 	.atomic_enable	= sun4i_tv_enable,
 };
 
+/*
+ * The interlaced modes of the helper, and from each one a progressive mode
+ * of one field's lines (240p, 288p), as older video sources use.
+ */
+static int sun4i_tv_get_modes(struct drm_connector *connector)
+{
+	struct drm_display_mode *mode, *progressive;
+	struct drm_display_mode *modes[2];
+	int i, count, num = 0;
+
+	count = drm_connector_helper_tv_get_modes(connector);
+
+	list_for_each_entry(mode, &connector->probed_modes, head)
+		if ((mode->flags & DRM_MODE_FLAG_INTERLACE) &&
+		    num < ARRAY_SIZE(modes))
+			modes[num++] = mode;
+
+	for (i = 0; i < num; i++) {
+		progressive = drm_mode_duplicate(connector->dev, modes[i]);
+		if (!progressive)
+			break;
+
+		progressive->flags &= ~DRM_MODE_FLAG_INTERLACE;
+		progressive->type &= ~DRM_MODE_TYPE_PREFERRED;
+		progressive->vdisplay /= 2;
+		progressive->vsync_start /= 2;
+		progressive->vsync_end /= 2;
+		progressive->vtotal /= 2;
+		drm_mode_set_name(progressive);
+		drm_mode_probed_add(connector, progressive);
+		count++;
+	}
+
+	return count;
+}
+
 static const struct drm_connector_helper_funcs sun4i_tv_comp_connector_helper_funcs = {
 	.atomic_check	= drm_atomic_helper_connector_tv_check,
-	.get_modes	= drm_connector_helper_tv_get_modes,
+	.get_modes	= sun4i_tv_get_modes,
 };
 
 static void sun4i_tv_connector_reset(struct drm_connector *connector)

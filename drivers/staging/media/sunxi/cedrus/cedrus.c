@@ -665,7 +665,8 @@ static const struct cedrus_variant sun50i_h6_cedrus_variant = {
 
 static const struct cedrus_variant suniv_f1c100s_cedrus_variant = {
 	.capabilities	= CEDRUS_CAPABILITY_MPEG2_DEC |
-			  CEDRUS_CAPABILITY_H264_DEC,
+			  CEDRUS_CAPABILITY_H264_DEC |
+			  CEDRUS_CAPABILITY_JPEG_DEC,
 	.quirks		= CEDRUS_QUIRK_NO_PRED_SRAM |
 			  CEDRUS_QUIRK_RESET_ON_CODEC_CHANGE,
 	.mod_rate	= 297000000,

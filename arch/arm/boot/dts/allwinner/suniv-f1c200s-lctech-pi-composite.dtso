@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Devicetree overlay for the composite video output of the Lctech Pi
+ * F1C200s, on pin 12 of header P3.
+ *
+ * The TCON drives the LCD connector or the TV encoder, one at a time.
+ *
+ * This overlay applies to:
+ *
+ * - arch/arm/boot/dts/allwinner/suniv-f1c200s-lctech-pi.dts
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/suniv-ccu-f1c100s.h>
+
+&be0 {
+	status = "okay";
+};
+
+&de {
+	status = "okay";
+};
+
+&fe0 {
+	status = "okay";
+};
+
+&tcon0 {
+	status = "okay";
+};
+
+&tve {
+	/*
+	 * The encoder runs at 27 MHz, which is 297 MHz / 11. Its clock does
+	 * not set the rate of the PLL, since the PLL also feeds the TV
+	 * decoder.
+	 */
+	assigned-clocks = <&ccu CLK_PLL_VIDEO>;
+	assigned-clock-rates = <297000000>;
+	status = "okay";
+};

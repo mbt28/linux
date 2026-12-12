@@ -9,6 +9,7 @@
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
@@ -102,6 +103,7 @@
 
 #define SUN4I_TVE_CHROMA_REG		0x128
 #define SUN4I_TVE_CHROMA_COMP_GAIN(x)		((x) & 3)
+#define SUN4I_TVE_CHROMA_COMP_GAIN_100		SUN4I_TVE_CHROMA_COMP_GAIN(0)
 #define SUN4I_TVE_CHROMA_COMP_GAIN_50		SUN4I_TVE_CHROMA_COMP_GAIN(2)
 
 #define SUN4I_TVE_12C_REG		0x12c
@@ -159,9 +161,18 @@ struct tv_mode {
 	const struct resync_parameters	*resync_params;
 };
 
+struct sun4i_tv_quirks {
+	/* DAC0 bits the composite output needs, whatever the standard */
+	u32	dac0_bits;
+	/* gain of the chroma in the composite signal */
+	u32	comp_chroma_gain;
+};
+
 struct sun4i_tv {
 	struct drm_connector	connector;
 	struct drm_encoder	encoder;
+
+	const struct sun4i_tv_quirks	*quirks;
 
 	struct clk		*clk;
 	struct regmap		*regs;
@@ -317,6 +328,7 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		     SUN4I_TVE_DAC0_LUMA_0_4 |
 		     SUN4I_TVE_DAC0_CLOCK_INVERT |
 		     (tv_mode->dac_bit25_en ? BIT(25) : 0) |
+		     tv->quirks->dac0_bits |
 		     BIT(30));
 
 	/* Configure the sample delay between DAC0 and the other DAC */
@@ -368,9 +380,8 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 	regmap_write(tv->regs, SUN4I_TVE_ACTIVE_LINE_REG,
 		     SUN4I_TVE_ACTIVE_LINE(1440));
 
-	/* Set composite chroma gain to 50 % */
 	regmap_write(tv->regs, SUN4I_TVE_CHROMA_REG,
-		     SUN4I_TVE_CHROMA_COMP_GAIN_50);
+		     tv->quirks->comp_chroma_gain);
 
 	regmap_write(tv->regs, SUN4I_TVE_12C_REG,
 		     SUN4I_TVE_12C_COMP_YUV_EN |
@@ -441,6 +452,7 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 	if (!tv)
 		return -ENOMEM;
 	tv->drv = drv;
+	tv->quirks = of_device_get_match_data(dev);
 	dev_set_drvdata(dev, tv);
 
 	regs = devm_platform_ioremap_resource(pdev, 0);
@@ -555,8 +567,26 @@ static void sun4i_tv_remove(struct platform_device *pdev)
 	component_del(&pdev->dev, &sun4i_tv_ops);
 }
 
+static const struct sun4i_tv_quirks sun4i_a10_tv_quirks = {
+	.comp_chroma_gain	= SUN4I_TVE_CHROMA_COMP_GAIN_50,
+};
+
+static const struct sun4i_tv_quirks suniv_f1c100s_tv_quirks = {
+	/* without these, a PAL mode leaves the output without a signal */
+	.dac0_bits		= SUN4I_TVE_DAC0_DAC_EN(3) | BIT(25),
+	/* at 50 %, NTSC and PAL decode at half and two thirds of their colour */
+	.comp_chroma_gain	= SUN4I_TVE_CHROMA_COMP_GAIN_100,
+};
+
 static const struct of_device_id sun4i_tv_of_table[] = {
-	{ .compatible = "allwinner,sun4i-a10-tv-encoder" },
+	{
+		.compatible = "allwinner,sun4i-a10-tv-encoder",
+		.data = &sun4i_a10_tv_quirks,
+	},
+	{
+		.compatible = "allwinner,suniv-f1c100s-tv-encoder",
+		.data = &suniv_f1c100s_tv_quirks,
+	},
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sun4i_tv_of_table);

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_SUNIV_TVD
+	tristate "Allwinner F1C100s TV decoder"
+	depends on V4L_PLATFORM_DRIVERS
+	depends on VIDEO_DEV && COMMON_CLK && RESET_CONTROLLER && HAS_DMA
+	depends on ARCH_SUNXI || COMPILE_TEST
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Capture driver for the composite video (CVBS) decoder of the
+	  Allwinner F1C100s family, with two inputs and PAL and NTSC.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called suniv-tvd.

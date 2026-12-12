@@ -291,7 +291,7 @@ static const struct v4l2_event cedrus_enc_eos_event = {
  * Number the job's buffers and, draining, flag the last CAPTURE buffer.
  * Every job that starts ends, well or not, so this is done at the start.
  */
-static void cedrus_enc_job_start(struct cedrus_ctx *ctx, struct cedrus_run *run)
+void cedrus_raw_job_start(struct cedrus_ctx *ctx, struct cedrus_run *run)
 {
 	run->src->sequence = ctx->sequence[0]++;
 	run->dst->sequence = ctx->sequence[1]++;
@@ -317,7 +317,7 @@ static int cedrus_enc_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	u32 reg;
 	u8 *out;
 
-	cedrus_enc_job_start(ctx, run);
+	cedrus_raw_job_start(ctx, run);
 
 	out = vb2_plane_vaddr(&run->dst->vb2_buf, 0);
 	size = ALIGN_DOWN(vb2_plane_size(&run->dst->vb2_buf, 0), SZ_1K);
@@ -561,7 +561,7 @@ static void cedrus_enc_stop_streaming(struct vb2_queue *vq)
 	}
 }
 
-static const struct vb2_ops cedrus_enc_qops = {
+const struct vb2_ops cedrus_raw_qops = {
 	.queue_setup		= cedrus_enc_queue_setup,
 	.buf_out_validate	= cedrus_enc_buf_out_validate,
 	.buf_prepare		= cedrus_enc_buf_prepare,
@@ -580,7 +580,7 @@ static int cedrus_enc_queue_init(void *priv, struct vb2_queue *src_vq,
 	src_vq->io_modes = VB2_MMAP | VB2_DMABUF;
 	src_vq->drv_priv = ctx;
 	src_vq->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
-	src_vq->ops = &cedrus_enc_qops;
+	src_vq->ops = &cedrus_raw_qops;
 	src_vq->mem_ops = &vb2_dma_contig_memops;
 	src_vq->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	src_vq->lock = &ctx->dev->dev_mutex;
@@ -595,7 +595,7 @@ static int cedrus_enc_queue_init(void *priv, struct vb2_queue *src_vq,
 	dst_vq->io_modes = VB2_MMAP;
 	dst_vq->drv_priv = ctx;
 	dst_vq->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
-	dst_vq->ops = &cedrus_enc_qops;
+	dst_vq->ops = &cedrus_raw_qops;
 	dst_vq->mem_ops = &vb2_dma_contig_memops;
 	dst_vq->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	dst_vq->lock = &ctx->dev->dev_mutex;

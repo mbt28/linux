@@ -295,7 +295,7 @@ static SUNXI_CCU_M_WITH_MUX_TABLE_GATE(tve_clk2_clk, "tve-clk2",
 				       tve_clk2_parents, tve_clk2_table,
 				       0x120, 0, 4, 24, 3, BIT(31), 0);
 static SUNXI_CCU_M_WITH_GATE(tve_clk1_clk, "tve-clk1", "tve-clk2",
-			     0x120, 8, 1, BIT(15), 0);
+			     0x120, 8, 1, BIT(15), CLK_SET_RATE_PARENT);
 
 static const char * const tvd_parents[] = { "pll-video", "osc24M",
 					    "pll-video-2x" };

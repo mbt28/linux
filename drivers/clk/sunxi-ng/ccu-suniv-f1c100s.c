@@ -276,10 +276,14 @@ static SUNXI_CCU_M_WITH_MUX_TABLE_GATE(de_fe_clk, "de-fe",
 
 static const char * const tcon_parents[] = { "pll-video", "pll-video-2x" };
 static const u8 tcon_table[] = { 0, 2, };
+/*
+ * No CLK_SET_RATE_PARENT: pll-video also feeds the TV decoder, which needs
+ * exactly 27 MHz from it. The PLL stays at its rate (297 MHz out of reset)
+ * and the TCON's own dot clock divider finds the pixel clock.
+ */
 static SUNXI_CCU_MUX_TABLE_WITH_GATE(tcon_clk, "tcon",
 				     tcon_parents, tcon_table,
-				     0x118, 24, 3, BIT(31),
-				     CLK_SET_RATE_PARENT);
+				     0x118, 24, 3, BIT(31), 0);
 
 static const char * const deinterlace_parents[] = { "pll-video",
 						    "pll-video-2x" };

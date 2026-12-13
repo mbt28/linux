@@ -49,6 +49,19 @@ void cedrus_device_run(void *priv)
 			V4L2_CID_STATELESS_MPEG2_QUANTISATION);
 		break;
 
+	case V4L2_PIX_FMT_MPEG4_VOP:
+		run.mpeg4.vol = cedrus_find_control_data(ctx,
+			V4L2_CID_STATELESS_MPEG4_VOL);
+		run.mpeg4.vop = cedrus_find_control_data(ctx,
+			V4L2_CID_STATELESS_MPEG4_VOP);
+		run.mpeg4.quantisation = cedrus_find_control_data(ctx,
+			V4L2_CID_STATELESS_MPEG4_QUANTISATION);
+		run.mpeg4.packets = cedrus_find_control_data(ctx,
+			V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS);
+		run.mpeg4.num_packets = cedrus_get_num_of_controls(ctx,
+			V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS);
+		break;
+
 	case V4L2_PIX_FMT_H264_SLICE:
 		run.h264.decode_params = cedrus_find_control_data(ctx,
 			V4L2_CID_STATELESS_H264_DECODE_PARAMS);

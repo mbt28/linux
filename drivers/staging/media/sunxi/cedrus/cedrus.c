@@ -107,6 +107,31 @@ static const struct cedrus_control cedrus_controls[] = {
 	},
 	{
 		.cfg = {
+			.id	= V4L2_CID_STATELESS_MPEG4_VOL,
+		},
+		.capabilities	= CEDRUS_CAPABILITY_MPEG4_DEC,
+	},
+	{
+		.cfg = {
+			.id	= V4L2_CID_STATELESS_MPEG4_VOP,
+		},
+		.capabilities	= CEDRUS_CAPABILITY_MPEG4_DEC,
+	},
+	{
+		.cfg = {
+			.id	= V4L2_CID_STATELESS_MPEG4_QUANTISATION,
+		},
+		.capabilities	= CEDRUS_CAPABILITY_MPEG4_DEC,
+	},
+	{
+		.cfg = {
+			.id	= V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS,
+			.dims	= { CEDRUS_MPEG4_MAX_PACKETS },
+		},
+		.capabilities	= CEDRUS_CAPABILITY_MPEG4_DEC,
+	},
+	{
+		.cfg = {
 			.id	= V4L2_CID_STATELESS_H264_DECODE_PARAMS,
 		},
 		.capabilities	= CEDRUS_CAPABILITY_H264_DEC,
@@ -655,7 +680,8 @@ static const struct cedrus_variant sun50i_h6_cedrus_variant = {
 
 static const struct cedrus_variant suniv_f1c100s_cedrus_variant = {
 	.capabilities	= CEDRUS_CAPABILITY_MPEG2_DEC |
-			  CEDRUS_CAPABILITY_H264_DEC,
+			  CEDRUS_CAPABILITY_H264_DEC |
+			  CEDRUS_CAPABILITY_MPEG4_DEC,
 	.quirks		= CEDRUS_QUIRK_NO_PRED_SRAM,
 	.mod_rate	= 297000000,
 };

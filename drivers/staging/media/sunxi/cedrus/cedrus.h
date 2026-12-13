@@ -37,6 +37,7 @@
 #define CEDRUS_CAPABILITY_JPEG_DEC	BIT(6)
 #define CEDRUS_CAPABILITY_JPEG_ENC	BIT(7)
 #define CEDRUS_CAPABILITY_ROTATE	BIT(8)
+#define CEDRUS_CAPABILITY_MPEG4_DEC	BIT(9)
 
 /*
  * The engine has no internal SRAM for the deblocking filter and intra
@@ -91,6 +92,17 @@ struct cedrus_vp8_run {
 	const struct v4l2_ctrl_vp8_frame		*frame_params;
 };
 
+/* video packets per VOP: an arbitrary limit, 8 KiB of control */
+#define CEDRUS_MPEG4_MAX_PACKETS	1024
+
+struct cedrus_mpeg4_run {
+	const struct v4l2_ctrl_mpeg4_vol		*vol;
+	const struct v4l2_ctrl_mpeg4_vop		*vop;
+	const struct v4l2_ctrl_mpeg4_quantisation	*quantisation;
+	const struct v4l2_ctrl_mpeg4_video_packet	*packets;
+	unsigned int					num_packets;
+};
+
 struct cedrus_run {
 	struct vb2_v4l2_buffer	*src;
 	struct vb2_v4l2_buffer	*dst;
@@ -100,6 +112,7 @@ struct cedrus_run {
 		struct cedrus_mpeg2_run	mpeg2;
 		struct cedrus_h265_run	h265;
 		struct cedrus_vp8_run	vp8;
+		struct cedrus_mpeg4_run	mpeg4;
 	};
 };
 
@@ -160,6 +173,21 @@ struct cedrus_ctx {
 			dma_addr_t	entry_points_buf_addr;
 		} h265;
 		struct {
+			void		*mbh_buf;
+			dma_addr_t	mbh_buf_dma;
+			size_t		mbh_buf_size;
+			void		*dcac_buf;
+			dma_addr_t	dcac_buf_dma;
+			size_t		dcac_buf_size;
+			void		*ncf_buf;
+			dma_addr_t	ncf_buf_dma;
+			const struct v4l2_ctrl_mpeg4_video_packet *packets;
+			unsigned int	num_packets;
+			unsigned int	packet;
+			dma_addr_t	src_addr;
+			unsigned int	size;
+		} mpeg4;
+		struct {
 			unsigned int	last_frame_p_type;
 			unsigned int	last_filter_type;
 			unsigned int	last_sharpness_level;
@@ -195,6 +223,7 @@ struct cedrus_dec_ops {
 	void (*stop)(struct cedrus_ctx *ctx);
 	void (*buf_cleanup)(struct cedrus_ctx *ctx, struct vb2_buffer *vb);
 	void (*trigger)(struct cedrus_ctx *ctx);
+	bool (*trigger_next)(struct cedrus_ctx *ctx);
 	unsigned int (*extra_cap_size)(struct cedrus_ctx *ctx,
 				       struct v4l2_pix_format *pix_fmt);
 	/* optional, after a job that ended well: from the interrupt handler */
@@ -255,6 +284,7 @@ struct cedrus_dev {
 };
 
 extern struct cedrus_dec_ops cedrus_dec_ops_mpeg2;
+extern struct cedrus_dec_ops cedrus_dec_ops_mpeg4;
 extern struct cedrus_dec_ops cedrus_dec_ops_h264;
 extern struct cedrus_dec_ops cedrus_dec_ops_h265;
 extern struct cedrus_dec_ops cedrus_dec_ops_vp8;

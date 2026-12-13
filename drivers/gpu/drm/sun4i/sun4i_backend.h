@@ -198,6 +198,12 @@ struct sun4i_backend_quirks {
 	bool no_4444_formats;
 
 	/*
+	 * the YUV input buffer address is in bits, like the layers' (the
+	 * register holds its low 32 bits)
+	 */
+	bool has_yuv_addr_in_bits;
+
+	/*
 	 * Offsets and size of the hardware cursor's pattern and palette
 	 * RAMs, where they are known; without them, no cursor plane.
 	 */

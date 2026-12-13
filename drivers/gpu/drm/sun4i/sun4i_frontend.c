@@ -175,12 +175,30 @@ static void sun4i_frontend_scaler_init(struct sun4i_frontend *frontend)
 
 int sun4i_frontend_init(struct sun4i_frontend *frontend)
 {
+	unsigned long flags;
+
+	/* A plane takes the frontend: no new job, and the running one ends. */
+	spin_lock_irqsave(&frontend->m2m_lock, flags);
+	frontend->plane_active = true;
+	spin_unlock_irqrestore(&frontend->m2m_lock, flags);
+
+	if (!wait_event_timeout(frontend->m2m_wait,
+				!READ_ONCE(frontend->m2m_busy),
+				msecs_to_jiffies(100)))
+		dev_warn(frontend->dev, "memory-to-memory job still running\n");
+
 	return pm_runtime_get_sync(frontend->dev);
 }
 EXPORT_SYMBOL(sun4i_frontend_init);
 
 void sun4i_frontend_exit(struct sun4i_frontend *frontend)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&frontend->m2m_lock, flags);
+	frontend->plane_active = false;
+	spin_unlock_irqrestore(&frontend->m2m_lock, flags);
+
 	pm_runtime_put(frontend->dev);
 }
 EXPORT_SYMBOL(sun4i_frontend_exit);
@@ -640,6 +658,7 @@ static int sun4i_frontend_bind(struct device *dev, struct device *master,
 	struct drm_device *drm = data;
 	struct sun4i_drv *drv = drm->dev_private;
 	void __iomem *regs;
+	int ret;
 
 	frontend = devm_kzalloc_obj(dev, *frontend);
 	if (!frontend)
@@ -688,8 +707,17 @@ static int sun4i_frontend_bind(struct device *dev, struct device *master,
 		return PTR_ERR(frontend->ram_clk);
 	}
 
+	spin_lock_init(&frontend->m2m_lock);
+	init_waitqueue_head(&frontend->m2m_wait);
+
 	list_add_tail(&frontend->list, &drv->frontend_list);
 	pm_runtime_enable(dev);
+
+	if (frontend->data->has_m2m) {
+		ret = sun4i_frontend_m2m_init(frontend);
+		if (ret)
+			dev_warn(dev, "No memory-to-memory scaler: %d\n", ret);
+	}
 
 	return 0;
 }
@@ -699,6 +727,7 @@ static void sun4i_frontend_unbind(struct device *dev, struct device *master,
 {
 	struct sun4i_frontend *frontend = dev_get_drvdata(dev);
 
+	sun4i_frontend_m2m_exit(frontend);
 	list_del(&frontend->list);
 	pm_runtime_force_suspend(dev);
 }
@@ -787,6 +816,7 @@ static const struct sun4i_frontend_data suniv_f1c100s_frontend = {
 	.has_4tap_horz_filter	= true,
 	.has_bist_en		= true,
 	.has_coef_access_ctrl	= true,
+	.has_m2m		= true,
 };
 
 const struct of_device_id sun4i_frontend_of_table[] = {

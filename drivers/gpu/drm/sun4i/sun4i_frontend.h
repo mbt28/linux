@@ -9,6 +9,8 @@
 
 #include <linux/list.h>
 #include <linux/mod_devicetable.h>
+#include <linux/spinlock.h>
+#include <linux/wait.h>
 
 #define SUN4I_FRONTEND_EN_REG			0x000
 #define SUN4I_FRONTEND_EN_BIST_EN			BIT(31)
@@ -17,6 +19,8 @@
 #define SUN4I_FRONTEND_FRM_CTRL_REG		0x004
 #define SUN4I_FRONTEND_FRM_CTRL_COEF_ACCESS_CTRL	BIT(23)
 #define SUN4I_FRONTEND_FRM_CTRL_FRM_START		BIT(16)
+#define SUN4I_FRONTEND_FRM_CTRL_OUT_CTRL		BIT(11)
+#define SUN4I_FRONTEND_FRM_CTRL_WB_EN			BIT(2)
 #define SUN4I_FRONTEND_FRM_CTRL_COEF_RDY		BIT(1)
 #define SUN4I_FRONTEND_FRM_CTRL_REG_RDY			BIT(0)
 
@@ -70,9 +74,15 @@
 #define SUN4I_FRONTEND_INPUT_FMT_DATA_PS_BGRX		0
 #define SUN4I_FRONTEND_INPUT_FMT_DATA_PS_XRGB		1
 
+#define SUN4I_FRONTEND_WB_ADDR_REG		0x050
+
 #define SUN4I_FRONTEND_OUTPUT_FMT_REG		0x05c
 #define SUN4I_FRONTEND_OUTPUT_FMT_DATA_FMT_BGRX8888	1
 #define SUN4I_FRONTEND_OUTPUT_FMT_DATA_FMT_XRGB8888	2
+
+#define SUN4I_FRONTEND_INT_EN_REG		0x060
+#define SUN4I_FRONTEND_INT_STATUS_REG		0x064
+#define SUN4I_FRONTEND_INT_WB_END			BIT(7)
 
 #define SUN4I_FRONTEND_CSC_COEF_REG(c)		(0x070 + (0x4 * (c)))
 
@@ -119,8 +129,11 @@ struct sun4i_frontend_data {
 	bool	has_bist_en;
 	bool	has_coef_access_ctrl;
 	bool	has_coef_rdy;
+	bool	has_m2m;
 	u32	ch_phase[2];
 };
+
+struct sun4i_frontend_m2m;
 
 struct sun4i_frontend {
 	struct list_head	list;
@@ -134,6 +147,18 @@ struct sun4i_frontend {
 	struct reset_control	*reset;
 
 	const struct sun4i_frontend_data	*data;
+
+	/*
+	 * The frontend serves a plane (plane_active) or runs a
+	 * memory-to-memory job (m2m_busy), never both: a job does not start
+	 * while a plane has the frontend, and sun4i_frontend_init() waits for
+	 * a running job to end (m2m_wait).
+	 */
+	spinlock_t			m2m_lock;
+	bool				plane_active;
+	bool				m2m_busy;
+	wait_queue_head_t		m2m_wait;
+	struct sun4i_frontend_m2m	*m2m;
 };
 
 extern const struct of_device_id sun4i_frontend_of_table[];
@@ -155,5 +180,19 @@ int sun4i_frontend_update_formats(struct sun4i_frontend *frontend,
 bool sun4i_frontend_format_is_supported(uint32_t fmt, uint64_t modifier);
 void sun4i_frontend_update_phases(struct sun4i_frontend *frontend,
 				  bool chroma_plane);
+
+#if IS_ENABLED(CONFIG_DRM_SUN4I_FRONTEND_M2M)
+int sun4i_frontend_m2m_init(struct sun4i_frontend *frontend);
+void sun4i_frontend_m2m_exit(struct sun4i_frontend *frontend);
+#else
+static inline int sun4i_frontend_m2m_init(struct sun4i_frontend *frontend)
+{
+	return 0;
+}
+
+static inline void sun4i_frontend_m2m_exit(struct sun4i_frontend *frontend)
+{
+}
+#endif
 
 #endif /* _SUN4I_FRONTEND_H_ */

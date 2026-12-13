@@ -191,6 +191,17 @@
  *		 plane does not expose the "alpha" property, then this is
  *		 assumed to be 1.0
  *
+ * colorkey:
+ *	Source color keying is set up with drm_plane_create_colorkey_property().
+ *	With bit 24 set, the pixels of the plane whose color is the RGB888
+ *	value in bits 23:0 (red in bits 23:16, as in DRM_FORMAT_XRGB8888) are
+ *	transparent: what is below the plane shows there. With bit 24 clear,
+ *	the default, no pixel is keyed. The color of a pixel is the one the
+ *	plane is composed with, after any palette lookup or color conversion.
+ *	Drivers refuse the configurations their hardware cannot key, for
+ *	example on some planes or with some formats. This is the format of
+ *	the driver-specific "colorkey" property of rcar-du.
+ *
  * SCALING_FILTER:
  *     Indicates scaling filter to be used for plane scaler
  *
@@ -255,6 +266,38 @@ int drm_plane_create_alpha_property(struct drm_plane *plane)
 	return 0;
 }
 EXPORT_SYMBOL(drm_plane_create_alpha_property);
+
+/**
+ * drm_plane_create_colorkey_property - create a new color key property
+ * @plane: drm plane
+ *
+ * This function creates a generic, mutable, source color key property and
+ * enables support for it in the DRM core. It is attached to @plane, and
+ * keys nothing by default. See the "colorkey" property above for its
+ * format.
+ *
+ * Returns:
+ * 0 on success, negative error code on failure.
+ */
+int drm_plane_create_colorkey_property(struct drm_plane *plane)
+{
+	struct drm_property *prop;
+
+	prop = drm_property_create_range(plane->dev, 0, "colorkey", 0,
+					 DRM_COLORKEY_ENABLE |
+					 DRM_COLORKEY_RGB_MASK);
+	if (!prop)
+		return -ENOMEM;
+
+	drm_object_attach_property(&plane->base, prop, 0);
+	plane->colorkey_property = prop;
+
+	if (plane->state)
+		plane->state->colorkey = 0;
+
+	return 0;
+}
+EXPORT_SYMBOL(drm_plane_create_colorkey_property);
 
 /**
  * drm_plane_create_rotation_property - create a new rotation property

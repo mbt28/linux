@@ -272,6 +272,9 @@ void cedrus_rotate_unregister(struct cedrus_dev *dev);
 extern const struct vb2_ops cedrus_raw_qops;
 void cedrus_raw_job_start(struct cedrus_ctx *ctx, struct cedrus_run *run);
 
+void cedrus_jpeg_scaled_size(struct cedrus_ctx *ctx,
+			     struct v4l2_pix_format *pix_fmt);
+
 static inline void cedrus_write(struct cedrus_dev *dev, u32 reg, u32 val)
 {
 	writel(val, dev->base + reg);

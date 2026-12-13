@@ -4287,3 +4287,240 @@ AV1 Tx mode as described in section 6.8.21 "TX mode semantics" of :ref:`av1`.
         (see the semantics for color_range for an explanation of studio swing).
         If not set, indicates that clipping to the full range shall be applied
         to the sample values after adding the film grain.
+
+.. _v4l2-codec-stateless-mpeg4:
+
+``V4L2_CID_STATELESS_MPEG4_VOL (struct)``
+    Specifies the video object layer parameters (as extracted from the
+    bitstream) for the associated MPEG-4 Part 2 VOP data, as specified by
+    :ref:`mpeg4part2`. Only rectangular layers of 8-bit 4:2:0 video are
+    covered: no shapes, static sprites, scalability or NEWPRED.
+
+.. c:type:: v4l2_ctrl_mpeg4_vol
+
+.. cssclass:: longtable
+
+.. tabularcolumns:: |p{1.4cm}|p{6.5cm}|p{9.4cm}|
+
+.. flat-table:: struct v4l2_ctrl_mpeg4_vol
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - __u16
+      - ``video_object_layer_width``
+      - The width of the layer's luminance component, in pixels.
+    * - __u16
+      - ``video_object_layer_height``
+      - The height of the layer's luminance component, in pixels.
+    * - __u32
+      - ``flags``
+      - See :ref:`MPEG-4 Video Object Layer Flags <mpeg4_vol_flags>`.
+    * - __u8
+      - ``sprite_enable``
+      - ``V4L2_MPEG4_SPRITE_ENABLE_NONE`` (0),
+	``V4L2_MPEG4_SPRITE_ENABLE_STATIC`` (1) or
+	``V4L2_MPEG4_SPRITE_ENABLE_GMC`` (2): the layer's sprite coding, which
+	allows S VOPs. Global motion compensation is the only use of S VOPs in
+	the Advanced Simple profile.
+    * - __u8
+      - ``no_of_sprite_warping_points``
+      - The number of warping points of the S VOPs, 0 to 4.
+    * - __u8
+      - ``sprite_warping_accuracy``
+      - The accuracy of the warping point trajectories, 0 to 3 for 1/2 to 1/16
+	pixel.
+    * - __u8
+      - ``reserved[5]``
+      - Applications and drivers must set this to zero.
+
+.. _mpeg4_vol_flags:
+
+``MPEG-4 Video Object Layer Flags``
+
+.. cssclass:: longtable
+
+.. flat-table::
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - ``V4L2_MPEG4_VOL_FLAG_INTERLACED``
+      - 0x00000001
+      - The layer is interlaced (``interlaced``).
+    * - ``V4L2_MPEG4_VOL_FLAG_QUANT_TYPE``
+      - 0x00000002
+      - The layer uses the MPEG quantisation method and its matrices
+	(``quant_type``), see ``V4L2_CID_STATELESS_MPEG4_QUANTISATION``.
+    * - ``V4L2_MPEG4_VOL_FLAG_QUARTER_SAMPLE``
+      - 0x00000004
+      - Motion vectors are in quarter samples (``quarter_sample``).
+    * - ``V4L2_MPEG4_VOL_FLAG_RESYNC_MARKER_DISABLE``
+      - 0x00000008
+      - The VOPs have no resync markers (``resync_marker_disable``).
+    * - ``V4L2_MPEG4_VOL_FLAG_DATA_PARTITIONED``
+      - 0x00000010
+      - The video packets are data partitioned (``data_partitioned``).
+    * - ``V4L2_MPEG4_VOL_FLAG_REVERSIBLE_VLC``
+      - 0x00000020
+      - The partitions use reversible VLCs (``reversible_vlc``).
+    * - ``V4L2_MPEG4_VOL_FLAG_DIVX_FIELD_CHROMA``
+      - 0x00000040
+      - Not from the bitstream: the layer was encoded by DivX, which derives
+	the chroma vectors of field-predicted macroblocks differently from
+	:ref:`mpeg4part2`, rounding their vertical component down. Decoders
+	set it as they detect such streams.
+
+``V4L2_CID_STATELESS_MPEG4_VOP (struct)``
+    Specifies the parameters of the video object plane (as extracted from the
+    bitstream) whose data is in the OUTPUT buffer. A VOP with ``vop_coded``
+    0 repeats its forward reference and is not queued.
+
+.. c:type:: v4l2_ctrl_mpeg4_vop
+
+.. cssclass:: longtable
+
+.. tabularcolumns:: |p{1.4cm}|p{6.5cm}|p{9.4cm}|
+
+.. flat-table:: struct v4l2_ctrl_mpeg4_vop
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - __u64
+      - ``forward_ref_ts``
+      - Timestamp of the V4L2 capture buffer to use as the forward (past)
+	reference for P, S and B VOPs. The timestamp refers to the
+	``timestamp`` field in struct :c:type:`v4l2_buffer`. Use the
+	:c:func:`v4l2_timeval_to_ns()` function to convert the struct
+	:c:type:`timeval` in struct :c:type:`v4l2_buffer` to a __u64.
+    * - __u64
+      - ``backward_ref_ts``
+      - Timestamp of the V4L2 capture buffer to use as the backward (future)
+	reference for B VOPs.
+    * - __u16
+      - ``trb[2]``
+      - B VOPs: the temporal distance between the forward reference and this
+	VOP, which direct mode uses (section 7.6.9.5 of :ref:`mpeg4part2`).
+	``trb[0]`` is in units of ``vop_time_increment_resolution``.
+	``trb[1]``, for interlaced direct mode, is in field periods: twice the
+	distance of the two times rounded to whole frame periods, without the
+	field parity correction, which depends on each macroblock.
+    * - __u16
+      - ``trd[2]``
+      - B VOPs: the temporal distance between the forward and the backward
+	reference, ``trd[0]`` and ``trd[1]`` in the units of ``trb``.
+    * - __u32
+      - ``flags``
+      - See :ref:`MPEG-4 Video Object Plane Flags <mpeg4_vop_flags>`.
+    * - __u8
+      - ``vop_coding_type``
+      - The coding type of the VOP: ``V4L2_MPEG4_VOP_CODING_TYPE_I`` (0),
+	``V4L2_MPEG4_VOP_CODING_TYPE_P`` (1), ``V4L2_MPEG4_VOP_CODING_TYPE_B``
+	(2) or ``V4L2_MPEG4_VOP_CODING_TYPE_S`` (3).
+    * - __u8
+      - ``intra_dc_vlc_thr``
+      - The intra DC VLC threshold code, 0 to 7.
+    * - __u8
+      - ``vop_fcode_forward``
+      - The forward motion vector range code, 1 to 7, for P, S and B VOPs.
+    * - __u8
+      - ``vop_fcode_backward``
+      - The backward motion vector range code, 1 to 7, for B VOPs.
+    * - __s16
+      - ``sprite_trajectory_du[4]``
+      - S VOPs: the horizontal trajectories of the warping points, the
+	``du[i]`` of the VOP's ``sprite_trajectory()``, in
+	``sprite_warping_accuracy`` units. Only the first
+	``no_of_sprite_warping_points`` are used.
+    * - __s16
+      - ``sprite_trajectory_dv[4]``
+      - S VOPs: the vertical trajectories of the warping points, ``dv[i]``.
+    * - __u8
+      - ``backward_ref_coding_type``
+      - B VOPs: the ``vop_coding_type`` of the backward reference, which
+	direct mode depends on when it is an S VOP.
+    * - __u8
+      - ``reserved[7]``
+      - Applications and drivers must set this to zero.
+
+.. _mpeg4_vop_flags:
+
+``MPEG-4 Video Object Plane Flags``
+
+.. cssclass:: longtable
+
+.. flat-table::
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - ``V4L2_MPEG4_VOP_FLAG_ROUNDING_TYPE``
+      - 0x00000001
+      - ``vop_rounding_type`` is 1.
+    * - ``V4L2_MPEG4_VOP_FLAG_TOP_FIELD_FIRST``
+      - 0x00000002
+      - The top field is first (``top_field_first``, interlaced layers).
+    * - ``V4L2_MPEG4_VOP_FLAG_ALTERNATE_VERTICAL_SCAN``
+      - 0x00000004
+      - The VOP uses the alternate vertical scan
+	(``alternate_vertical_scan_flag``, interlaced layers).
+
+``V4L2_CID_STATELESS_MPEG4_QUANTISATION (struct)``
+    Specifies the quantisation matrices of the video object layer, used with
+    ``V4L2_MPEG4_VOL_FLAG_QUANT_TYPE``: those the layer loads, or the default
+    ones of section 6.3.3 of :ref:`mpeg4part2`, which are also the control's
+    default value.
+
+.. c:type:: v4l2_ctrl_mpeg4_quantisation
+
+.. tabularcolumns:: |p{1.2cm}|p{3.0cm}|p{13.1cm}|
+
+.. flat-table:: struct v4l2_ctrl_mpeg4_quantisation
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - __u8
+      - ``intra_quant_mat[64]``
+      - The intra quantisation matrix, in zigzag scanning order.
+    * - __u8
+      - ``nonintra_quant_mat[64]``
+      - The non-intra quantisation matrix, in zigzag scanning order.
+
+``V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS (struct)``
+    Specifies the video packets of the VOP whose data is in the OUTPUT buffer.
+    This is a dynamic array control with one element per video packet, in
+    bitstream order: one element for a VOP without resync markers, and one
+    more per resync marker otherwise. Applications find the resync markers
+    and parse the video packet headers that follow them; any header extension
+    is skipped by ``data_bit_offset``.
+
+.. c:type:: v4l2_ctrl_mpeg4_video_packet
+
+.. cssclass:: longtable
+
+.. tabularcolumns:: |p{1.4cm}|p{6.5cm}|p{9.4cm}|
+
+.. flat-table:: struct v4l2_ctrl_mpeg4_video_packet
+    :header-rows:  0
+    :stub-columns: 0
+    :widths:       1 1 2
+
+    * - __u32
+      - ``data_bit_offset``
+      - The offset, in bits, from the start of the OUTPUT buffer to the first
+	macroblock of the packet, past the VOP header for the first packet and
+	past the video packet header for the others.
+    * - __u16
+      - ``macroblock_number``
+      - The number of the first macroblock of the packet, in raster order: 0
+	for the first packet, the video packet header's ``macroblock_number``
+	for the others.
+    * - __u8
+      - ``quant_scale``
+      - The quantiser of the packet, 1 to 31: ``vop_quant`` for the first
+	packet, the video packet header's ``quant_scale`` for the others.
+    * - __u8
+      - ``reserved``
+      - Applications and drivers must set this to zero.

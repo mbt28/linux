@@ -302,6 +302,22 @@ still cause this situation.
       - ``p_av1_film_grain``
       - A pointer to a struct :c:type:`v4l2_ctrl_av1_film_grain`. Valid if this control is
         of type ``V4L2_CTRL_TYPE_AV1_FILM_GRAIN``.
+    * - struct :c:type:`v4l2_ctrl_mpeg4_vol` *
+      - ``p_mpeg4_vol``
+      - A pointer to a struct :c:type:`v4l2_ctrl_mpeg4_vol`. Valid if this control is
+        of type ``V4L2_CTRL_TYPE_MPEG4_VOL``.
+    * - struct :c:type:`v4l2_ctrl_mpeg4_vop` *
+      - ``p_mpeg4_vop``
+      - A pointer to a struct :c:type:`v4l2_ctrl_mpeg4_vop`. Valid if this control is
+        of type ``V4L2_CTRL_TYPE_MPEG4_VOP``.
+    * - struct :c:type:`v4l2_ctrl_mpeg4_quantisation` *
+      - ``p_mpeg4_quantisation``
+      - A pointer to a struct :c:type:`v4l2_ctrl_mpeg4_quantisation`. Valid if this control is
+        of type ``V4L2_CTRL_TYPE_MPEG4_QUANTISATION``.
+    * - struct :c:type:`v4l2_ctrl_mpeg4_video_packet` *
+      - ``p_mpeg4_video_packet``
+      - A pointer to a struct :c:type:`v4l2_ctrl_mpeg4_video_packet`. Valid if this control is
+        of type ``V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET``.
     * - struct :c:type:`v4l2_ctrl_hdr10_cll_info` *
       - ``p_hdr10_cll_info``
       - A pointer to a struct :c:type:`v4l2_ctrl_hdr10_cll_info`. Valid if this control is

@@ -194,6 +194,13 @@ All components are stored with the same number of bits per component.
       - Cr, Cb
       - No
       - Linear
+    * - V4L2_PIX_FMT_NV16_32L32
+      - 'ST16'
+      - 8
+      - 4:2:2
+      - Cb, Cr
+      - Yes
+      - 32x32 tiles
     * - V4L2_PIX_FMT_NV20
       - 'NV20'
       - 10
@@ -695,6 +702,19 @@ number of lines as the luma plane.
       - Cr\ :sub:`30`
       - Cb\ :sub:`32`
       - Cr\ :sub:`32`
+
+
+.. _V4L2-PIX-FMT-NV16-32L32:
+
+Tiled NV16
+----------
+
+``V4L2_PIX_FMT_NV16_32L32`` is the 4:2:2 counterpart of
+``V4L2_PIX_FMT_NV12_32L32``: a semi-planar YUV 4:2:2 format that stores
+pixels in 32x32 tiles, and stores tiles linearly in memory. The chroma plane
+is subsampled by 2 in the horizontal direction only, so it has as many lines
+as the luma plane. The line stride and image height must be aligned to a
+multiple of 32. The layouts of the luma and chroma planes are identical.
 
 
 .. _V4L2-PIX-FMT-NV20:

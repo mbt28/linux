@@ -168,6 +168,42 @@ static int cedrus_write_quantization_matrix(struct cedrus_dev *dev, u32 flags,
 	return 0;
 }
 
+/*
+ * The engines with tiled output only scale JPEG pictures down by 1/2, 1/4
+ * or 1/8 on the way out: a CAPTURE format that much smaller than the
+ * OUTPUT one asks for it (see cedrus_jpeg_scaled_size()).
+ */
+static unsigned int cedrus_jpeg_scale(struct cedrus_ctx *ctx)
+{
+	unsigned int n;
+
+	for (n = 0; n < 3; n++)
+		if (DIV_ROUND_UP(ctx->src_fmt.width, 1 << n) <= ctx->dst_fmt.width &&
+		    DIV_ROUND_UP(ctx->src_fmt.height, 1 << n) <= ctx->dst_fmt.height)
+			break;
+
+	return n;
+}
+
+void cedrus_jpeg_scaled_size(struct cedrus_ctx *ctx,
+			     struct v4l2_pix_format *pix_fmt)
+{
+	unsigned int width = ctx->src_fmt.width;
+	unsigned int height = ctx->src_fmt.height;
+	unsigned int n = 0;
+
+	/* The smallest scale that still holds the size asked for. */
+	if (!cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED) &&
+	    pix_fmt->width && pix_fmt->height)
+		while (n < 3 &&
+		       DIV_ROUND_UP(width, 2 << n) >= pix_fmt->width &&
+		       DIV_ROUND_UP(height, 2 << n) >= pix_fmt->height)
+			n++;
+
+	pix_fmt->width = DIV_ROUND_UP(width, 1 << n);
+	pix_fmt->height = DIV_ROUND_UP(height, 1 << n);
+}
+
 static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 {
 	struct cedrus_dev *dev = ctx->dev;
@@ -183,6 +219,7 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	struct vb2_buffer *src_buf = &run->src->vb2_buf;
 	struct v4l2_jpeg_frame_component_spec *components;
 	u32 reg, subsampling;
+	unsigned int scale;
 	unsigned long size;
 	int ret, index;
 	u8 hmax, vmax;
@@ -279,14 +316,21 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	 * The VEs with tiled output only (the A10 generation and suniv) do not
 	 * downsample to 4:2:0: they write 4:4:4 as 4:2:2 and 4:2:2 as it is,
 	 * twice the chroma an NV12 buffer holds (seen on the F1C200s: 32 KiB
-	 * past the end of a 256x256 picture's buffer). Take only 4:2:0 there.
+	 * past the end of a 256x256 picture's buffer). Take 4:2:0 into
+	 * NV12_32L32 only, and 4:2:2 and 4:4:4 into NV16_32L32 only.
 	 */
-	if (subsampling != VE_DEC_MPEG_TRIGGER_CHROMA_FMT_420 &&
-	    !cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED)) {
-		v4l2_err(&dev->v4l2_dev,
-			 "unsupported JPEG subsampling %06x on this VE (4:2:0 only)\n",
-			 index);
-		return -EINVAL;
+	if (!cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED)) {
+		bool c422 = subsampling == VE_DEC_MPEG_TRIGGER_CHROMA_FMT_422 ||
+			    subsampling == VE_DEC_MPEG_TRIGGER_CHROMA_FMT_444;
+		bool nv16 = ctx->dst_fmt.pixelformat == V4L2_PIX_FMT_NV16_32L32;
+
+		if (nv16 ? !c422 :
+		    subsampling != VE_DEC_MPEG_TRIGGER_CHROMA_FMT_420) {
+			v4l2_err(&dev->v4l2_dev,
+				 "JPEG subsampling %06x does not fit %p4cc\n",
+				 index, &ctx->dst_fmt.pixelformat);
+			return -EINVAL;
+		}
 	}
 
 	hmax = components[0].horizontal_sampling_factor;
@@ -298,9 +342,13 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 			vmax = components[index].vertical_sampling_factor;
 	}
 
-	/* The engine writes whole MCUs: they must fit the CAPTURE buffer. */
-	if (ALIGN(width, 8 * hmax) > ctx->dst_fmt.width ||
-	    ALIGN(height, 8 * vmax) > ctx->dst_fmt.height) {
+	/*
+	 * The engine writes whole MCUs, scaled: they must fit the CAPTURE
+	 * buffer.
+	 */
+	scale = cedrus_jpeg_scale(ctx);
+	if (DIV_ROUND_UP(ALIGN(width, 8 * hmax), 1 << scale) > ctx->dst_fmt.width ||
+	    DIV_ROUND_UP(ALIGN(height, 8 * vmax), 1 << scale) > ctx->dst_fmt.height) {
 		v4l2_err(&dev->v4l2_dev,
 			 "JPEG of %ux%u does not fit a %ux%u CAPTURE buffer\n",
 			 width, height, ctx->dst_fmt.width,
@@ -354,8 +402,10 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	cedrus_write(dev, VE_DEC_MPEG_ROT_LUMA, dst_luma_addr);
 	cedrus_write(dev, VE_DEC_MPEG_ROT_CHROMA, dst_chroma_addr);
 
-	/* Disable rotation and scaling. */
-	cedrus_write(dev, VE_DEC_MPEG_SD_ROT_DBLK_CTL, 0);
+	/* No rotation; scaling as chosen above. */
+	cedrus_write(dev, VE_DEC_MPEG_SD_ROT_DBLK_CTL,
+		     VE_DEC_MPEG_SD_ROT_DBLK_CTL_HSCALE(scale) |
+		     VE_DEC_MPEG_SD_ROT_DBLK_CTL_VSCALE(scale));
 
 	/* Source offset and length in bits. */
 
@@ -385,6 +435,15 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	    subsampling == VE_DEC_MPEG_TRIGGER_CHROMA_FMT_422T ||
 	    subsampling == VE_DEC_MPEG_TRIGGER_CHROMA_FMT_444)
 		reg |= VE_DEC_MPEG_CTRL_JPEG_FORCE_420;
+
+	/*
+	 * A scaled picture comes out of the rotate/scale-down output. Without
+	 * MC_NO_WRITEBACK the engine would also write the full picture to the
+	 * reconstruction buffer, which is not set up for JPEG.
+	 */
+	if (scale)
+		reg |= VE_DEC_MPEG_CTRL_ROTATE_SCALE_OUT_EN |
+		       VE_DEC_MPEG_CTRL_MC_NO_WRITEBACK;
 
 	cedrus_write(dev, VE_DEC_MPEG_CTRL, reg);
 

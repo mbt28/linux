@@ -241,6 +241,16 @@ struct sun4i_crtc *sun4i_crtc_init(struct drm_device *drm,
 
 	drm_crtc_helper_add(&scrtc->crtc, &sun4i_crtc_helper_funcs);
 
+	if (engine->lut_size) {
+		ret = drm_mode_crtc_set_gamma_size(&scrtc->crtc,
+						   engine->lut_size);
+		if (ret)
+			return ERR_PTR(ret);
+
+		drm_crtc_enable_color_mgmt(&scrtc->crtc, 0, false,
+					   engine->lut_size);
+	}
+
 	if (engine->ops->writeback_init &&
 	    engine->ops->writeback_init(engine, drm, &scrtc->crtc))
 		dev_warn(drm->dev, "Couldn't add the writeback connector\n");

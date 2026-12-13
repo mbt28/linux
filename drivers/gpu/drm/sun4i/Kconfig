@@ -46,6 +46,20 @@ config DRM_SUN4I_BACKEND
 	  do some alpha blending and feed graphics to TCON. If M is
 	  selected the module will be called sun4i-backend.
 
+config DRM_SUN4I_FRONTEND_M2M
+	bool "Display frontend as a memory-to-memory scaler"
+	depends on DRM_SUN4I && VIDEO_DEV
+	depends on VIDEO_DEV=y || DRM_SUN4I=m
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Choose this option to use the display frontend of the F1C100s
+	  family as a V4L2 memory-to-memory device while no plane uses it.
+	  It scales a YUV or RGB picture, from 1/16 to 32 times, and
+	  converts it to RGB in one pass, writing the result to memory.
+	  A plane that needs the frontend takes it first: jobs fail while
+	  a plane uses it.
+
 config DRM_SUN6I_DSI
 	tristate "Allwinner A31/A64 MIPI-DSI Controller Support"
 	default DRM_SUN4I

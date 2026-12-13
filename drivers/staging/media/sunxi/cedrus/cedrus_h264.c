@@ -560,6 +560,16 @@ static int cedrus_h264_start(struct cedrus_ctx *ctx)
 	int ret;
 
 	/*
+	 * The deblocking and intra prediction buffers are only allocated
+	 * for streams wider than 2048 pixels. Clear their sizes, which
+	 * cedrus_h264_stop() checks, so that a narrower stream after a
+	 * wider one, or after a start that failed half way, does not free
+	 * them a second time.
+	 */
+	ctx->codec.h264.deblk_buf_size = 0;
+	ctx->codec.h264.intra_pred_buf_size = 0;
+
+	/*
 	 * NOTE: All buffers allocated here are only used by HW, so we
 	 * can add DMA_ATTR_NO_KERNEL_MAPPING flag when allocating them.
 	 */

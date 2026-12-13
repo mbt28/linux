@@ -166,6 +166,8 @@ struct sun4i_tv_quirks {
 	u32	dac0_bits;
 	/* gain of the chroma in the composite signal */
 	u32	comp_chroma_gain;
+	/* replaces pal_color_gains, if set */
+	const struct color_gains	*pal_color_gains;
 };
 
 struct sun4i_tv {
@@ -203,6 +205,11 @@ static const struct color_gains ntsc_color_gains = {
 
 static const struct color_gains pal_color_gains = {
 	.cb = 224,	.cr = 224,
+};
+
+/* PAL as a Raspberry Pi 5 makes it, through the F1C200s TV decoder */
+static const struct color_gains suniv_f1c100s_pal_color_gains = {
+	.cb = 180,	.cr = 180,
 };
 
 static const struct resync_parameters ntsc_resync_parameters = {
@@ -299,6 +306,10 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		drm_atomic_get_new_connector_state(state, connector);
 	const struct tv_mode *tv_mode =
 		sun4i_tv_find_tv_by_mode(conn_state->tv.mode);
+	const struct color_gains *color_gains = tv_mode->color_gains;
+
+	if (color_gains == &pal_color_gains && tv->quirks->pal_color_gains)
+		color_gains = tv->quirks->pal_color_gains;
 
 	DRM_DEBUG_DRIVER("Enabling the TV Output\n");
 
@@ -370,8 +381,8 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 		     SUN4I_TVE_BURST_WIDTH_BREEZEWAY(22));
 
 	regmap_write(tv->regs, SUN4I_TVE_CB_CR_GAIN_REG,
-		     SUN4I_TVE_CB_CR_GAIN_CB(tv_mode->color_gains->cb) |
-		     SUN4I_TVE_CB_CR_GAIN_CR(tv_mode->color_gains->cr));
+		     SUN4I_TVE_CB_CR_GAIN_CB(color_gains->cb) |
+		     SUN4I_TVE_CB_CR_GAIN_CR(color_gains->cr));
 
 	regmap_write(tv->regs, SUN4I_TVE_SYNC_VBI_REG,
 		     SUN4I_TVE_SYNC_VBI_SYNC(0x10) |
@@ -576,6 +587,8 @@ static const struct sun4i_tv_quirks suniv_f1c100s_tv_quirks = {
 	.dac0_bits		= SUN4I_TVE_DAC0_DAC_EN(3) | BIT(25),
 	/* at 50 %, NTSC and PAL decode at half and two thirds of their colour */
 	.comp_chroma_gain	= SUN4I_TVE_CHROMA_COMP_GAIN_100,
+	/* with the A10 gains, PAL has about 25 % more colour than NTSC */
+	.pal_color_gains	= &suniv_f1c100s_pal_color_gains,
 };
 
 static const struct of_device_id sun4i_tv_of_table[] = {

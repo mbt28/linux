@@ -129,6 +129,16 @@ Compressed Formats
 	this pixel format. The output buffer must contain the appropriate number
 	of macroblocks to decode a full corresponding frame to the matching
 	capture buffer.
+    * .. _V4L2-PIX-FMT-MPEG1-SLICE:
+
+      - ``V4L2_PIX_FMT_MPEG1_SLICE``
+      - 'MG1S'
+      - MPEG-1 parsed slice data, as extracted from the MPEG-1 bitstream.
+	This format is adapted for stateless video decoders that implement an
+	MPEG-1 pipeline with the :ref:`stateless_decoder`. It takes the
+	controls of ``V4L2_PIX_FMT_MPEG2_SLICE``, filled from the MPEG-1
+	headers as described with them; the buffers follow the same rules.
+	See the :ref:`associated Codec Control IDs <v4l2-codec-stateless-mpeg2>`.
     * .. _V4L2-PIX-FMT-MPEG4:
 
       - ``V4L2_PIX_FMT_MPEG4``

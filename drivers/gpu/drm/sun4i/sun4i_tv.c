@@ -200,6 +200,11 @@ static const struct video_levels pal_video_levels = {
 	.black = 252,	.blank = 252,
 };
 
+/* the 525-line blanking level, without NTSC's setup */
+static const struct video_levels pal_60_video_levels = {
+	.black = 240,	.blank = 240,
+};
+
 static const struct burst_levels ntsc_burst_levels = {
 	.cb = 79,	.cr = 0,
 };
@@ -322,6 +327,24 @@ static const struct tv_mode tv_modes[] = {
 		.video_levels	= &pal_video_levels,
 		.resync_params	= &pal_resync_parameters,
 	},
+	{
+		/* PAL-60: PAL with the 525-line timing, as PAL-M */
+		.tv_mode	= DRM_MODE_TV_MODE_PAL,
+		.mode		= SUN4I_TVE_CFG0_RES_576i,
+		.chroma_freq	= 0x2a098acb,
+		.lines		= 525,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_4_43_MHZ,
+
+		.back_porch	= 118,
+		.front_porch	= 32,
+
+		.vblank_level	= 240,
+
+		.color_gains	= &pal_color_gains,
+		.burst_levels	= &pal_burst_levels,
+		.video_levels	= &pal_60_video_levels,
+		.resync_params	= &ntsc_resync_parameters,
+	},
 };
 
 static inline struct sun4i_tv *
@@ -332,14 +355,19 @@ drm_encoder_to_sun4i_tv(struct drm_encoder *encoder)
 }
 
 static const struct tv_mode *
-sun4i_tv_find_tv_by_mode(unsigned int mode)
+sun4i_tv_find_tv_by_mode(unsigned int mode,
+			 const struct drm_display_mode *display_mode)
 {
 	int i;
 
+	/* by the lines too: PAL comes with 625 lines, or 525 as PAL-60 */
 	for (i = 0; i < ARRAY_SIZE(tv_modes); i++) {
 		const struct tv_mode *tv_mode = &tv_modes[i];
+		unsigned int lines = tv_mode->lines;
 
-		if (tv_mode->tv_mode == mode)
+		if (!(display_mode->flags & DRM_MODE_FLAG_INTERLACE))
+			lines /= 2;
+		if (tv_mode->tv_mode == mode && display_mode->vtotal == lines)
 			return tv_mode;
 	}
 
@@ -373,7 +401,7 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 	struct drm_connector_state *conn_state =
 		drm_atomic_get_new_connector_state(state, connector);
 	const struct tv_mode *tv_mode =
-		sun4i_tv_find_tv_by_mode(conn_state->tv.mode);
+		sun4i_tv_find_tv_by_mode(conn_state->tv.mode, mode);
 	const struct color_gains *color_gains = tv_mode->color_gains;
 
 	if (color_gains == &pal_color_gains && tv->quirks->pal_color_gains)
@@ -503,19 +531,9 @@ static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
 				 struct drm_crtc_state *crtc_state,
 				 struct drm_connector_state *conn_state)
 {
-	const struct drm_display_mode *mode = &crtc_state->mode;
-	const struct tv_mode *tv_mode =
-		sun4i_tv_find_tv_by_mode(conn_state->tv.mode);
-
-	if (!tv_mode)
+	/* no standard of that name with the mode's lines */
+	if (!sun4i_tv_find_tv_by_mode(conn_state->tv.mode, &crtc_state->mode))
 		return -EINVAL;
-
-	if (mode->flags & DRM_MODE_FLAG_INTERLACE) {
-		if (mode->vtotal != tv_mode->lines)
-			return -EINVAL;
-	} else if (mode->vtotal != tv_mode->lines / 2) {
-		return -EINVAL;
-	}
 
 	return 0;
 }

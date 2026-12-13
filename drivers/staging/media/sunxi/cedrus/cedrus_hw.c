@@ -70,6 +70,7 @@ int cedrus_engine_enable(struct cedrus_ctx *ctx)
 	case V4L2_PIX_FMT_MPEG1_SLICE:
 	case V4L2_PIX_FMT_MPEG2_SLICE:
 	case V4L2_PIX_FMT_JPEG:
+	case V4L2_PIX_FMT_MPEG4_VOP:
 		reg |= VE_MODE_DEC_MPEG;
 		break;
 
@@ -188,6 +189,14 @@ static irqreturn_t cedrus_irq(int irq, void *data)
 	status = ctx->current_codec->irq_status(ctx);
 	if (status == CEDRUS_IRQ_NONE)
 		return IRQ_NONE;
+
+	/* A codec may need more than one run of the engine per job. */
+	if (status == CEDRUS_IRQ_OK && ctx->current_codec->trigger_next &&
+	    ctx->current_codec->trigger_next(ctx)) {
+		schedule_delayed_work(&dev->watchdog_work,
+				      msecs_to_jiffies(2000));
+		return IRQ_HANDLED;
+	}
 
 	ctx->current_codec->irq_disable(ctx);
 	ctx->current_codec->irq_clear(ctx);

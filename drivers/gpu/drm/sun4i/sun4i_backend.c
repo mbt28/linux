@@ -491,6 +491,31 @@ int sun4i_backend_update_layer_buffer(struct sun4i_backend *backend,
 	return 0;
 }
 
+/*
+ * The key is the backend's, one for all the layers; the layers set to
+ * match show where the other pipe has its color (sun4i_backend_atomic_check).
+ */
+void sun4i_backend_update_layer_color_key(struct sun4i_backend *backend,
+					  int layer, struct drm_plane *plane)
+{
+	struct drm_plane_state *state = plane->state;
+	struct sun4i_layer_state *s_state = state_to_sun4i_layer_state(state);
+	u32 key = state->colorkey & DRM_COLORKEY_RGB_MASK;
+
+	if (state->colorkey & DRM_COLORKEY_ENABLE) {
+		regmap_write(backend->engine.regs, SUN4I_BACKEND_CKMIN_REG, key);
+		regmap_write(backend->engine.regs, SUN4I_BACKEND_CKMAX_REG, key);
+		regmap_write(backend->engine.regs, SUN4I_BACKEND_CKCFG_REG,
+			     SUN4I_BACKEND_CKCFG_MATCH_INSIDE);
+	}
+
+	regmap_update_bits(backend->engine.regs,
+			   SUN4I_BACKEND_ATTCTL_REG0(layer),
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_CKMOD_MASK,
+			   s_state->color_key_match ?
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_CKMOD_MATCH : 0);
+}
+
 int sun4i_backend_update_layer_zpos(struct sun4i_backend *backend, int layer,
 				    struct drm_plane *plane)
 {
@@ -607,6 +632,7 @@ static int sun4i_backend_atomic_check(struct sunxi_engine *engine,
 	unsigned int num_frontend_planes = 0;
 	unsigned int num_alpha_planes_max = 1;
 	unsigned int num_yuv_planes = 0;
+	unsigned int num_keyed_planes = 0;
 	unsigned int current_pipe = 0;
 	unsigned int i;
 
@@ -655,6 +681,14 @@ static int sun4i_backend_atomic_check(struct sunxi_engine *engine,
 				 &fb->format->format);
 		if (fb->format->has_alpha || (plane_state->alpha != DRM_BLEND_ALPHA_OPAQUE))
 			num_alpha_planes++;
+
+		if (plane_state->colorkey & DRM_COLORKEY_ENABLE) {
+			if (fb->format->is_yuv) {
+				DRM_DEBUG_DRIVER("YUV planes can't be keyed\n");
+				return -EINVAL;
+			}
+			num_keyed_planes++;
+		}
 
 		DRM_DEBUG_DRIVER("Plane zpos is %d\n",
 				 plane_state->normalized_zpos);
@@ -716,19 +750,47 @@ static int sun4i_backend_atomic_check(struct sunxi_engine *engine,
 	    (plane_states[0]->alpha != DRM_BLEND_ALPHA_OPAQUE))
 		return -EINVAL;
 
-	for (i = 1; i < num_planes; i++) {
+	/*
+	 * The color key works between the two pipes as well: a layer set to
+	 * match shows where the pixel of the other pipe has the key color.
+	 * So a keyed plane goes alone into the second pipe and every layer
+	 * of the first pipe is set to match. That only keys the plane
+	 * itself if it is the top one, and it leaves no room for alpha on
+	 * the other planes.
+	 */
+	if (num_keyed_planes) {
+		struct drm_plane_state *top = plane_states[num_planes - 1];
+		bool top_alpha = top->fb->format->has_alpha ||
+				 top->alpha != DRM_BLEND_ALPHA_OPAQUE;
+
+		if (num_keyed_planes > 1 || num_planes < 2 ||
+		    !(top->colorkey & DRM_COLORKEY_ENABLE)) {
+			DRM_DEBUG_DRIVER("Only the top plane, over another, can be keyed\n");
+			return -EINVAL;
+		}
+
+		if (num_alpha_planes > top_alpha) {
+			DRM_DEBUG_DRIVER("Alpha below a keyed plane, rejecting\n");
+			return -EINVAL;
+		}
+	}
+
+	for (i = 0; i < num_planes; i++) {
 		struct drm_plane_state *p_state = plane_states[i];
 		struct drm_framebuffer *fb = p_state->fb;
 		struct sun4i_layer_state *s_state = state_to_sun4i_layer_state(p_state);
+		bool keyed = p_state->colorkey & DRM_COLORKEY_ENABLE;
 
 		/*
 		 * The only alpha position is the lowest plane of the
-		 * second pipe.
+		 * second pipe, and a keyed plane starts it too.
 		 */
-		if (fb->format->has_alpha || (p_state->alpha != DRM_BLEND_ALPHA_OPAQUE))
+		if (i && (keyed || fb->format->has_alpha ||
+			  p_state->alpha != DRM_BLEND_ALPHA_OPAQUE))
 			current_pipe++;
 
 		s_state->pipe = current_pipe;
+		s_state->color_key_match = num_keyed_planes && !keyed;
 	}
 
 	/* We can only have a single YUV plane at a time */
@@ -1166,6 +1228,7 @@ static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
 	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,
 	.palette_offset = SUNIV_BACKEND_PALETTE_OFF,
+	.has_color_key = true,
 	.has_writeback = true,
 };
 

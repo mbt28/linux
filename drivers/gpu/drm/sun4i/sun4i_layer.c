@@ -182,24 +182,44 @@ static const uint64_t sun4i_layer_modifiers[] = {
 	DRM_FORMAT_MOD_INVALID
 };
 
-/*
- * Drop ARGB4444 and RGBA4444 from a format list, for backends that
- * don't have them.
- */
-static const u32 *sun4i_layer_drop_4444(struct drm_device *drm,
-					const u32 *formats, unsigned int *len)
-{
-	u32 *list;
-	unsigned int i, n = 0;
+static const uint32_t sun4i_layer_palette_formats[] = {
+	DRM_FORMAT_C1,
+	DRM_FORMAT_C2,
+	DRM_FORMAT_C4,
+	DRM_FORMAT_C8,
+};
 
-	list = devm_kmalloc_objs(drm->dev, *list, *len);
+/*
+ * Adapt a format list to the backend: drop ARGB4444 and RGBA4444 where
+ * they are reserved, and add the palette formats where the palette RAM is
+ * known.
+ */
+static const u32 *sun4i_layer_backend_formats(struct drm_device *drm,
+					      struct sun4i_backend *backend,
+					      const u32 *formats,
+					      unsigned int *len)
+{
+	const struct sun4i_backend_quirks *quirks = backend->quirks;
+	unsigned int i, n = 0;
+	u32 *list;
+
+	if (!quirks->no_4444_formats && !quirks->palette_offset)
+		return formats;
+
+	list = devm_kmalloc_objs(drm->dev, *list,
+				 *len + ARRAY_SIZE(sun4i_layer_palette_formats));
 	if (!list)
 		return NULL;
 
 	for (i = 0; i < *len; i++)
-		if (formats[i] != DRM_FORMAT_ARGB4444 &&
-		    formats[i] != DRM_FORMAT_RGBA4444)
+		if (!quirks->no_4444_formats ||
+		    (formats[i] != DRM_FORMAT_ARGB4444 &&
+		     formats[i] != DRM_FORMAT_RGBA4444))
 			list[n++] = formats[i];
+
+	if (quirks->palette_offset)
+		for (i = 0; i < ARRAY_SIZE(sun4i_layer_palette_formats); i++)
+			list[n++] = sun4i_layer_palette_formats[i];
 
 	*len = n;
 
@@ -230,11 +250,10 @@ static struct sun4i_layer *sun4i_layer_init_one(struct drm_device *drm,
 		modifiers = NULL;
 	}
 
-	if (backend->quirks->no_4444_formats) {
-		formats = sun4i_layer_drop_4444(drm, formats, &formats_len);
-		if (!formats)
-			return ERR_PTR(-ENOMEM);
-	}
+	formats = sun4i_layer_backend_formats(drm, backend, formats,
+					      &formats_len);
+	if (!formats)
+		return ERR_PTR(-ENOMEM);
 
 	/* possible crtcs are set later */
 	ret = drm_universal_plane_init(drm, &layer->plane, 0,

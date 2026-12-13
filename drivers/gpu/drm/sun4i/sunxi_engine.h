@@ -142,6 +142,7 @@ struct sunxi_engine_ops {
  * @node:	the of device node of the engine
  * @regs:	the regmap of the engine
  * @id:		the id of the engine (-1 if not used)
+ * @lut_size:	entries of the CRTC's GAMMA_LUT, 0 if the engine has none
  * @list:	engine list management
  */
 struct sunxi_engine {
@@ -151,6 +152,7 @@ struct sunxi_engine {
 	struct regmap			*regs;
 
 	int id;
+	unsigned int			lut_size;
 
 	struct list_head		list;
 };

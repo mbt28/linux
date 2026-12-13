@@ -70,6 +70,12 @@ static struct cedrus_format cedrus_formats[] = {
 		.directions	= CEDRUS_DECODE_DST,
 	},
 	{
+		/* see cedrus_format_fits() */
+		.pixelformat	= V4L2_PIX_FMT_NV16_32L32,
+		.directions	= CEDRUS_DECODE_DST,
+		.capabilities	= CEDRUS_CAPABILITY_JPEG_DEC,
+	},
+	{
 		.pixelformat	= V4L2_PIX_FMT_NV21,
 		.directions	= CEDRUS_DECODE_DST,
 		.capabilities	= CEDRUS_CAPABILITY_UNTILED,
@@ -88,6 +94,21 @@ static struct cedrus_format cedrus_formats[] = {
 
 #define CEDRUS_FORMATS_COUNT	ARRAY_SIZE(cedrus_formats)
 
+/*
+ * The engines without untiled output cannot downsample a 4:2:2 or 4:4:4
+ * JPEG to 4:2:0: they write it as tiled 4:2:2, which is offered for JPEG
+ * on those engines only.
+ */
+static bool cedrus_format_fits(struct cedrus_ctx *ctx,
+			       const struct cedrus_format *fmt)
+{
+	if (fmt->pixelformat == V4L2_PIX_FMT_NV16_32L32)
+		return ctx->src_fmt.pixelformat == V4L2_PIX_FMT_JPEG &&
+		       !cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED);
+
+	return true;
+}
+
 static struct cedrus_format *cedrus_find_format(struct cedrus_ctx *ctx,
 						u32 pixelformat, u32 directions)
 {
@@ -99,7 +120,8 @@ static struct cedrus_format *cedrus_find_format(struct cedrus_ctx *ctx,
 		fmt = &cedrus_formats[i];
 
 		if (!cedrus_is_capable(ctx, fmt->capabilities) ||
-		    !(fmt->directions & directions))
+		    !(fmt->directions & directions) ||
+		    !cedrus_format_fits(ctx, fmt))
 			continue;
 
 		if (fmt->pixelformat == pixelformat)
@@ -155,6 +177,14 @@ void cedrus_prepare_format(struct v4l2_pix_format *pix_fmt)
 
 		break;
 
+	case V4L2_PIX_FMT_NV16_32L32:
+		/* As NV12_32L32, with a chroma plane as high as the luma. */
+		bytesperline = ALIGN(width, 32);
+		height = ALIGN(height, 32);
+		sizeimage = 2 * bytesperline * height;
+
+		break;
+
 	case V4L2_PIX_FMT_NV12:
 	case V4L2_PIX_FMT_NV21:
 	case V4L2_PIX_FMT_YUV420:
@@ -206,6 +236,9 @@ static int cedrus_enum_fmt(struct file *file, struct v4l2_fmtdesc *f,
 			continue;
 
 		if (!(cedrus_formats[i].directions & direction))
+			continue;
+
+		if (!cedrus_format_fits(ctx, &cedrus_formats[i]))
 			continue;
 
 		if (index == f->index)
@@ -265,8 +298,12 @@ static int cedrus_try_fmt_vid_cap_p(struct cedrus_ctx *ctx,
 		return -EINVAL;
 
 	pix_fmt->pixelformat = fmt->pixelformat;
-	pix_fmt->width = ctx->src_fmt.width;
-	pix_fmt->height = ctx->src_fmt.height;
+	if (ctx->src_fmt.pixelformat == V4L2_PIX_FMT_JPEG) {
+		cedrus_jpeg_scaled_size(ctx, pix_fmt);
+	} else {
+		pix_fmt->width = ctx->src_fmt.width;
+		pix_fmt->height = ctx->src_fmt.height;
+	}
 	cedrus_prepare_format(pix_fmt);
 
 	if (ctx->current_codec->extra_cap_size)
@@ -327,6 +364,9 @@ static int cedrus_s_fmt_vid_cap(struct file *file, void *priv,
 void cedrus_reset_cap_format(struct cedrus_ctx *ctx)
 {
 	ctx->dst_fmt.pixelformat = 0;
+	/* full size: a JPEG scale chosen for the previous OUTPUT size is dropped */
+	ctx->dst_fmt.width = 0;
+	ctx->dst_fmt.height = 0;
 	cedrus_try_fmt_vid_cap_p(ctx, &ctx->dst_fmt);
 }
 

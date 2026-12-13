@@ -316,6 +316,8 @@ static int sun4i_backend_update_yuv_buffer(struct sun4i_backend *backend,
 {
 	/* TODO: Add support for the multi-planar YUV formats */
 	DRM_DEBUG_DRIVER("Setting packed YUV buffer address to %pad\n", &paddr);
+	if (backend->quirks->has_yuv_addr_in_bits)
+		paddr <<= 3;
 	regmap_write(backend->engine.regs, SUN4I_BACKEND_IYUVADD_REG(0), paddr);
 
 	DRM_DEBUG_DRIVER("Layer line width: %d bits\n", fb->pitches[0] * 8);
@@ -1021,6 +1023,7 @@ static const struct sun4i_backend_quirks sun9i_backend_quirks = {
 
 static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.no_4444_formats = true,
+	.has_yuv_addr_in_bits = true,
 	.hwc_pattern_offset = SUNIV_BACKEND_HWCPATTERN_OFF,
 	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
 	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,

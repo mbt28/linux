@@ -141,6 +141,14 @@ struct drm_plane_state {
 	uint16_t pixel_blend_mode;
 
 	/**
+	 * @colorkey:
+	 * Source color key of the plane: with DRM_COLORKEY_ENABLE set, its
+	 * pixels of the color DRM_COLORKEY_RGB_MASK selects are transparent.
+	 * See drm_plane_create_colorkey_property().
+	 */
+	u32 colorkey;
+
+	/**
 	 * @rotation:
 	 * Rotation of the plane. See drm_plane_create_rotation_property() for
 	 * more details.
@@ -814,6 +822,12 @@ struct drm_plane {
 	 * drm_plane_create_alpha_property().
 	 */
 	struct drm_property *alpha_property;
+	/**
+	 * @colorkey_property:
+	 * Optional source color key property for this plane. See
+	 * drm_plane_create_colorkey_property().
+	 */
+	struct drm_property *colorkey_property;
 	/**
 	 * @zpos_property:
 	 * Optional zpos property for this plane. See

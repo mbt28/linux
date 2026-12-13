@@ -587,6 +587,8 @@ static int drm_atomic_plane_set_property(struct drm_plane *plane,
 		state->src_h = val;
 	} else if (property == plane->alpha_property) {
 		state->alpha = val;
+	} else if (property == plane->colorkey_property) {
+		state->colorkey = val;
 	} else if (property == plane->blend_mode_property) {
 		state->pixel_blend_mode = val;
 	} else if (property == plane->rotation_property) {
@@ -684,6 +686,8 @@ drm_atomic_plane_get_property(struct drm_plane *plane,
 		*val = state->src_h;
 	} else if (property == plane->alpha_property) {
 		*val = state->alpha;
+	} else if (property == plane->colorkey_property) {
+		*val = state->colorkey;
 	} else if (property == plane->blend_mode_property) {
 		*val = state->pixel_blend_mode;
 	} else if (property == plane->rotation_property) {

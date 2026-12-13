@@ -66,6 +66,16 @@ ISO 13818-2
 
 :author:    International Telecommunication Union (http://www.itu.ch), International Organisation for Standardisation (http://www.iso.ch)
 
+.. _mpeg4part2:
+
+ISO 14496-2
+===========
+
+
+:title:     ISO/IEC 14496-2 "Information technology --- Coding of audio-visual objects --- Part 2: Visual"
+
+:author:    International Organisation for Standardisation (http://www.iso.ch)
+
 .. _itu470:
 
 ITU BT.470

@@ -3565,6 +3565,143 @@ struct v4l2_ctrl_av1_film_grain {
 	__u8 reserved[4];
 };
 
+/* Stateless MPEG-4 Part 2 controls */
+
+#define V4L2_MPEG4_VOL_FLAG_INTERLACED			0x00000001
+#define V4L2_MPEG4_VOL_FLAG_QUANT_TYPE			0x00000002
+#define V4L2_MPEG4_VOL_FLAG_QUARTER_SAMPLE		0x00000004
+#define V4L2_MPEG4_VOL_FLAG_RESYNC_MARKER_DISABLE	0x00000008
+#define V4L2_MPEG4_VOL_FLAG_DATA_PARTITIONED		0x00000010
+#define V4L2_MPEG4_VOL_FLAG_REVERSIBLE_VLC		0x00000020
+#define V4L2_MPEG4_VOL_FLAG_DIVX_FIELD_CHROMA		0x00000040
+
+#define V4L2_MPEG4_SPRITE_ENABLE_NONE		0
+#define V4L2_MPEG4_SPRITE_ENABLE_STATIC		1
+#define V4L2_MPEG4_SPRITE_ENABLE_GMC		2
+
+#define V4L2_CID_STATELESS_MPEG4_VOL	(V4L2_CID_CODEC_STATELESS_BASE + 600)
+/**
+ * struct v4l2_ctrl_mpeg4_vol - MPEG-4 Part 2 video object layer
+ *
+ * The members match the video object layer syntax of ISO/IEC 14496-2,
+ * section 6.2.3, for a rectangular layer of 8-bit 4:2:0 video.
+ *
+ * @video_object_layer_width: the layer's width in pixels.
+ * @video_object_layer_height: the layer's height in pixels.
+ * @flags: see V4L2_MPEG4_VOL_FLAG_{}.
+ * @sprite_enable: see V4L2_MPEG4_SPRITE_ENABLE_{}.
+ * @no_of_sprite_warping_points: see ISO/IEC 14496-2.
+ * @sprite_warping_accuracy: see ISO/IEC 14496-2.
+ * @reserved: padding field. Should be zeroed by applications.
+ */
+struct v4l2_ctrl_mpeg4_vol {
+	__u16	video_object_layer_width;
+	__u16	video_object_layer_height;
+	__u32	flags;
+	__u8	sprite_enable;
+	__u8	no_of_sprite_warping_points;
+	__u8	sprite_warping_accuracy;
+	__u8	reserved[5];
+};
+
+#define V4L2_MPEG4_VOP_CODING_TYPE_I	0
+#define V4L2_MPEG4_VOP_CODING_TYPE_P	1
+#define V4L2_MPEG4_VOP_CODING_TYPE_B	2
+#define V4L2_MPEG4_VOP_CODING_TYPE_S	3
+
+#define V4L2_MPEG4_VOP_FLAG_ROUNDING_TYPE		0x00000001
+#define V4L2_MPEG4_VOP_FLAG_TOP_FIELD_FIRST		0x00000002
+#define V4L2_MPEG4_VOP_FLAG_ALTERNATE_VERTICAL_SCAN	0x00000004
+
+#define V4L2_CID_STATELESS_MPEG4_VOP	(V4L2_CID_CODEC_STATELESS_BASE + 601)
+/**
+ * struct v4l2_ctrl_mpeg4_vop - MPEG-4 Part 2 video object plane
+ *
+ * The members match the video object plane syntax of ISO/IEC 14496-2,
+ * section 6.2.5, apart from the references and the temporal distances.
+ *
+ * @forward_ref_ts: timestamp of the CAPTURE buffer holding the forward
+ *	reference (the past one, for P, S and B VOPs).
+ * @backward_ref_ts: timestamp of the CAPTURE buffer holding the backward
+ *	reference (the future one, for B VOPs).
+ * @trb: B VOPs: the temporal distance between the forward reference and
+ *	this VOP (section 7.6.9.5). [0]: in vop_time_increment_resolution
+ *	units. [1], for interlaced direct mode: in field periods, twice the
+ *	distance of the two times rounded to whole frame periods, without
+ *	the field parity correction that depends on each macroblock.
+ * @trd: B VOPs: the temporal distance between the two references, [0]
+ *	and [1] as for @trb.
+ * @flags: see V4L2_MPEG4_VOP_FLAG_{}.
+ * @vop_coding_type: see V4L2_MPEG4_VOP_CODING_TYPE_{}.
+ * @intra_dc_vlc_thr: see ISO/IEC 14496-2.
+ * @vop_fcode_forward: see ISO/IEC 14496-2.
+ * @vop_fcode_backward: see ISO/IEC 14496-2.
+ * @sprite_trajectory_du: S VOPs: the horizontal warping point
+ *	trajectories, the du[i] of sprite_trajectory(), in
+ *	sprite_warping_accuracy units.
+ * @sprite_trajectory_dv: S VOPs: the vertical ones, dv[i].
+ * @backward_ref_coding_type: B VOPs: the vop_coding_type of the backward
+ *	reference, which direct mode depends on.
+ * @reserved: padding field. Should be zeroed by applications.
+ */
+struct v4l2_ctrl_mpeg4_vop {
+	__u64	forward_ref_ts;
+	__u64	backward_ref_ts;
+	__u16	trb[2];
+	__u16	trd[2];
+	__u32	flags;
+	__u8	vop_coding_type;
+	__u8	intra_dc_vlc_thr;
+	__u8	vop_fcode_forward;
+	__u8	vop_fcode_backward;
+	__s16	sprite_trajectory_du[4];
+	__s16	sprite_trajectory_dv[4];
+	__u8	backward_ref_coding_type;
+	__u8	reserved[7];
+};
+
+#define V4L2_CID_STATELESS_MPEG4_QUANTISATION	(V4L2_CID_CODEC_STATELESS_BASE + 602)
+/**
+ * struct v4l2_ctrl_mpeg4_quantisation - MPEG-4 Part 2 quantisation matrices
+ *
+ * The matrices the VOPs use with the VOL's quant_type set: those loaded
+ * in the video object layer, or the defaults of section 6.3.3. They are
+ * in zigzag scanning order.
+ *
+ * @intra_quant_mat: the intra quantisation matrix.
+ * @nonintra_quant_mat: the non-intra quantisation matrix.
+ */
+struct v4l2_ctrl_mpeg4_quantisation {
+	__u8	intra_quant_mat[64];
+	__u8	nonintra_quant_mat[64];
+};
+
+#define V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS	(V4L2_CID_CODEC_STATELESS_BASE + 603)
+/**
+ * struct v4l2_ctrl_mpeg4_video_packet - MPEG-4 Part 2 video packet
+ *
+ * One video packet of the VOP (section 6.2.5.2): the whole VOP without
+ * resync markers, or the part up to the first resync marker, and one
+ * packet per resync marker after that. The control is a dynamic array
+ * with one element per packet, in bitstream order.
+ *
+ * @data_bit_offset: the offset in bits from the start of the OUTPUT
+ *	buffer to the packet's first macroblock, past the VOP header or
+ *	the video packet header.
+ * @macroblock_number: the number of the packet's first macroblock: 0 for
+ *	the first packet, macroblock_number of the video packet header for
+ *	the others.
+ * @quant_scale: the packet's quantiser: vop_quant for the first packet,
+ *	quant_scale of the video packet header for the others.
+ * @reserved: padding field. Should be zeroed by applications.
+ */
+struct v4l2_ctrl_mpeg4_video_packet {
+	__u32	data_bit_offset;
+	__u16	macroblock_number;
+	__u8	quant_scale;
+	__u8	reserved;
+};
+
 /* MPEG-compression definitions kept for backwards compatibility */
 #ifndef __KERNEL__
 #define V4L2_CTRL_CLASS_MPEG            V4L2_CTRL_CLASS_CODEC

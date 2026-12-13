@@ -764,6 +764,7 @@ struct v4l2_pix_format {
 #define V4L2_PIX_FMT_MPEG2_SLICE v4l2_fourcc('M', 'G', '2', 'S') /* MPEG-2 parsed slice data */
 #define V4L2_PIX_FMT_MPEG1_SLICE v4l2_fourcc('M', 'G', '1', 'S') /* MPEG-1 parsed slice data */
 #define V4L2_PIX_FMT_MPEG4    v4l2_fourcc('M', 'P', 'G', '4') /* MPEG-4 part 2 ES */
+#define V4L2_PIX_FMT_MPEG4_VOP v4l2_fourcc('M', 'G', '4', 'V') /* MPEG-4 part 2 parsed VOP */
 #define V4L2_PIX_FMT_XVID     v4l2_fourcc('X', 'V', 'I', 'D') /* Xvid           */
 #define V4L2_PIX_FMT_VC1_ANNEX_G v4l2_fourcc('V', 'C', '1', 'G') /* SMPTE 421M Annex G compliant stream */
 #define V4L2_PIX_FMT_VC1_ANNEX_L v4l2_fourcc('V', 'C', '1', 'L') /* SMPTE 421M Annex L compliant stream */
@@ -1999,6 +2000,11 @@ enum v4l2_ctrl_type {
 	V4L2_CTRL_TYPE_AV1_TILE_GROUP_ENTRY = 0x281,
 	V4L2_CTRL_TYPE_AV1_FRAME	    = 0x282,
 	V4L2_CTRL_TYPE_AV1_FILM_GRAIN	    = 0x283,
+
+	V4L2_CTRL_TYPE_MPEG4_VOL	    = 0x290,
+	V4L2_CTRL_TYPE_MPEG4_VOP	    = 0x291,
+	V4L2_CTRL_TYPE_MPEG4_QUANTISATION   = 0x292,
+	V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET   = 0x293,
 };
 
 /*  Used in the VIDIOC_QUERYCTRL ioctl for querying controls */

@@ -104,6 +104,29 @@ static const u8 mpeg2_intra_quant_matrix[64] = {
 	46, 46, 56, 56, 58, 69, 69, 83
 };
 
+/* ISO/IEC 14496-2, section 6.3.3: the default matrices, in zigzag order */
+static const u8 mpeg4_intra_quant_mat[64] = {
+	8, 17, 17, 20, 18, 18, 19, 19,
+	21, 21, 22, 22, 22, 21, 21, 23,
+	23, 23, 23, 23, 23, 25, 24, 24,
+	24, 24, 25, 25, 27, 27, 26, 26,
+	26, 26, 26, 27, 28, 28, 28, 28,
+	28, 28, 28, 30, 30, 30, 30, 30,
+	30, 32, 32, 32, 32, 32, 35, 35,
+	35, 35, 38, 38, 38, 41, 41, 45
+};
+
+static const u8 mpeg4_nonintra_quant_mat[64] = {
+	16, 17, 17, 18, 18, 18, 19, 19,
+	19, 19, 20, 20, 20, 20, 20, 21,
+	21, 21, 21, 21, 21, 22, 22, 22,
+	22, 22, 22, 22, 23, 23, 23, 23,
+	23, 23, 23, 23, 24, 24, 24, 25,
+	24, 24, 24, 25, 26, 26, 26, 26,
+	25, 27, 27, 27, 27, 27, 28, 28,
+	28, 28, 30, 30, 30, 31, 31, 33
+};
+
 static void std_init_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 			      union v4l2_ctrl_ptr ptr)
 {
@@ -115,6 +138,8 @@ static void std_init_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 	struct v4l2_ctrl_fwht_params *p_fwht_params;
 	struct v4l2_ctrl_h264_scaling_matrix *p_h264_scaling_matrix;
 	struct v4l2_ctrl_av1_sequence *p_av1_sequence;
+	struct v4l2_ctrl_mpeg4_quantisation *p_mpeg4_quant;
+	struct v4l2_ctrl_mpeg4_video_packet *p_mpeg4_packet;
 	struct v4l2_ctrl_hevc_sps *p_hevc_sps;
 	void *p = ptr.p + idx * ctrl->elem_size;
 
@@ -150,6 +175,20 @@ static void std_init_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 		 */
 		memset(p_mpeg2_quant->non_intra_quantiser_matrix, 16,
 		       sizeof(p_mpeg2_quant->non_intra_quantiser_matrix));
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_QUANTISATION:
+		p_mpeg4_quant = p;
+
+		memcpy(p_mpeg4_quant->intra_quant_mat, mpeg4_intra_quant_mat,
+		       sizeof(mpeg4_intra_quant_mat));
+		memcpy(p_mpeg4_quant->nonintra_quant_mat, mpeg4_nonintra_quant_mat,
+		       sizeof(mpeg4_nonintra_quant_mat));
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET:
+		p_mpeg4_packet = p;
+
+		/* the smallest valid quantiser */
+		p_mpeg4_packet->quant_scale = 1;
 		break;
 	case V4L2_CTRL_TYPE_VP8_FRAME:
 		p_vp8_frame = p;
@@ -457,6 +496,18 @@ void v4l2_ctrl_type_op_log(const struct v4l2_ctrl *ctrl)
 		break;
 	case V4L2_CTRL_TYPE_AV1_FILM_GRAIN:
 		pr_cont("AV1_FILM_GRAIN");
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VOL:
+		pr_cont("MPEG4_VOL");
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VOP:
+		pr_cont("MPEG4_VOP");
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_QUANTISATION:
+		pr_cont("MPEG4_QUANTISATION");
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET:
+		pr_cont("MPEG4_VIDEO_PACKET");
 		break;
 	case V4L2_CTRL_TYPE_RECT:
 		pr_cont("(%d,%d)/%ux%u",
@@ -1004,6 +1055,9 @@ static int std_validate_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 	struct v4l2_ctrl_hevc_slice_params *p_hevc_slice_params;
 	struct v4l2_ctrl_hdr10_mastering_display *p_hdr10_mastering;
 	struct v4l2_ctrl_hevc_decode_params *p_hevc_decode_params;
+	struct v4l2_ctrl_mpeg4_vol *p_mpeg4_vol;
+	struct v4l2_ctrl_mpeg4_vop *p_mpeg4_vop;
+	struct v4l2_ctrl_mpeg4_video_packet *p_mpeg4_packet;
 	struct v4l2_area *area;
 	struct v4l2_rect *rect;
 	void *p = ptr.p + idx * ctrl->elem_size;
@@ -1057,6 +1111,46 @@ static int std_validate_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 		break;
 
 	case V4L2_CTRL_TYPE_MPEG2_QUANTISATION:
+		break;
+
+	case V4L2_CTRL_TYPE_MPEG4_VOL:
+		p_mpeg4_vol = p;
+
+		if (p_mpeg4_vol->sprite_enable > V4L2_MPEG4_SPRITE_ENABLE_GMC ||
+		    p_mpeg4_vol->no_of_sprite_warping_points > 4 ||
+		    p_mpeg4_vol->sprite_warping_accuracy > 3)
+			return -EINVAL;
+		zero_reserved(*p_mpeg4_vol);
+		break;
+
+	case V4L2_CTRL_TYPE_MPEG4_VOP:
+		p_mpeg4_vop = p;
+
+		if (p_mpeg4_vop->vop_coding_type > V4L2_MPEG4_VOP_CODING_TYPE_S ||
+		    p_mpeg4_vop->intra_dc_vlc_thr > 7)
+			return -EINVAL;
+		if (p_mpeg4_vop->vop_coding_type != V4L2_MPEG4_VOP_CODING_TYPE_I &&
+		    (p_mpeg4_vop->vop_fcode_forward < 1 ||
+		     p_mpeg4_vop->vop_fcode_forward > 7))
+			return -EINVAL;
+		if (p_mpeg4_vop->vop_coding_type == V4L2_MPEG4_VOP_CODING_TYPE_B &&
+		    (p_mpeg4_vop->vop_fcode_backward < 1 ||
+		     p_mpeg4_vop->vop_fcode_backward > 7 ||
+		     p_mpeg4_vop->backward_ref_coding_type > V4L2_MPEG4_VOP_CODING_TYPE_S))
+			return -EINVAL;
+		zero_reserved(*p_mpeg4_vop);
+		break;
+
+	case V4L2_CTRL_TYPE_MPEG4_QUANTISATION:
+		break;
+
+	case V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET:
+		p_mpeg4_packet = p;
+
+		if (p_mpeg4_packet->quant_scale < 1 ||
+		    p_mpeg4_packet->quant_scale > 31)
+			return -EINVAL;
+		zero_reserved(*p_mpeg4_packet);
 		break;
 
 	case V4L2_CTRL_TYPE_FWHT_PARAMS:
@@ -2146,6 +2240,18 @@ static struct v4l2_ctrl *v4l2_ctrl_new(struct v4l2_ctrl_handler *hdl,
 		break;
 	case V4L2_CTRL_TYPE_AV1_FILM_GRAIN:
 		elem_size = sizeof(struct v4l2_ctrl_av1_film_grain);
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VOL:
+		elem_size = sizeof(struct v4l2_ctrl_mpeg4_vol);
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VOP:
+		elem_size = sizeof(struct v4l2_ctrl_mpeg4_vop);
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_QUANTISATION:
+		elem_size = sizeof(struct v4l2_ctrl_mpeg4_quantisation);
+		break;
+	case V4L2_CTRL_TYPE_MPEG4_VIDEO_PACKET:
+		elem_size = sizeof(struct v4l2_ctrl_mpeg4_video_packet);
 		break;
 	case V4L2_CTRL_TYPE_AREA:
 		elem_size = sizeof(struct v4l2_area);

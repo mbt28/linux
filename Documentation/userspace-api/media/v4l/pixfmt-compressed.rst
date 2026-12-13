@@ -144,6 +144,23 @@ Compressed Formats
       - ``V4L2_PIX_FMT_MPEG4``
       - 'MPG4'
       - MPEG4 video elementary stream.
+    * .. _V4L2-PIX-FMT-MPEG4-VOP:
+
+      - ``V4L2_PIX_FMT_MPEG4_VOP``
+      - 'MG4V'
+      - MPEG-4 Part 2 parsed VOP data, as extracted from the MPEG-4 Part 2
+	bitstream: one video object plane per buffer, from the VOP header or
+	its first macroblock on. This format is adapted for stateless video
+	decoders that implement an MPEG-4 Part 2 pipeline with the
+	:ref:`stateless_decoder`. Metadata associated with the VOP to decode
+	is required to be passed through the
+	``V4L2_CID_STATELESS_MPEG4_VOL``, ``V4L2_CID_STATELESS_MPEG4_VOP`` and
+	``V4L2_CID_STATELESS_MPEG4_VIDEO_PACKETS`` controls, and the
+	quantisation matrices through the
+	``V4L2_CID_STATELESS_MPEG4_QUANTISATION`` control.
+	See the :ref:`associated Codec Control IDs <v4l2-codec-stateless-mpeg4>`.
+	Exactly one output and one capture buffer must be provided for use with
+	this pixel format.
     * .. _V4L2-PIX-FMT-XVID:
 
       - ``V4L2_PIX_FMT_XVID``

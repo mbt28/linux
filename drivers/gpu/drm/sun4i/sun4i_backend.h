@@ -66,6 +66,8 @@
 #define SUN4I_BACKEND_ATTCTL_REG0(l)		(0x890 + (0x4 * (l)))
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_GLBALPHA_MASK	GENMASK(31, 24)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_GLBALPHA(x)		((x) << 24)
+#define SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_MASK	GENMASK(23, 22)
+#define SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_PALETTE	(1 << 22)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PIPESEL_MASK	BIT(15)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PIPESEL(x)		((x) << 15)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PRISEL_MASK	GENMASK(11, 10)
@@ -92,6 +94,9 @@
 #define SUN4I_BACKEND_LAY_FBFMT_RGB888				(11 << 8)
 #define SUN4I_BACKEND_LAY_FBFMT_ARGB4444			(12 << 8)
 #define SUN4I_BACKEND_LAY_FBFMT_RGBA4444			(13 << 8)
+#define SUN4I_BACKEND_ATTCTL_REG1_LAY_FBPS		GENMASK(1, 0)
+/* 1, 2 and 4 bpp: the first pixel in the high bits of each byte */
+#define SUN4I_BACKEND_LAY_FBPS_MSB_FIRST		1
 
 #define SUN4I_BACKEND_DLCDPCTL_REG		0x8b0
 #define SUN4I_BACKEND_DLCDPFRMBUF_ADDRCTL_REG	0x8b4
@@ -183,6 +188,10 @@
 #define SUNIV_BACKEND_HWCPATTERN_OFF		0x1400
 #define SUNIV_BACKEND_HWCPATTERN_SIZE		512
 #define SUNIV_BACKEND_HWCPALETTE_OFF		0x1600
+
+/* ... and the layers' palette (256 ARGB8888 entries) at 0x1000 */
+#define SUNIV_BACKEND_PALETTE_OFF		0x1000
+#define SUN4I_BACKEND_PALETTE_SIZE		256
 #define SUN4I_BACKEND_PIPE_OFF(p)		(0x5000 + (0x400 * (p)))
 
 #define SUN4I_BACKEND_NUM_LAYERS		4
@@ -218,6 +227,12 @@ struct sun4i_backend_quirks {
 	u32 hwc_pattern_offset;
 	u32 hwc_pattern_size;
 	u32 hwc_palette_offset;
+
+	/*
+	 * Offset of the palette RAM of the layers, where it is known;
+	 * without it, no palette formats.
+	 */
+	u32 palette_offset;
 
 	/* the composed frame can be written back to memory */
 	bool has_writeback;
@@ -258,6 +273,7 @@ engine_to_sun4i_backend(struct sunxi_engine *engine)
 void sun4i_backend_layer_enable(struct sun4i_backend *backend,
 				int layer, bool enable);
 bool sun4i_backend_format_is_supported(uint32_t fmt, uint64_t modifier);
+bool sun4i_backend_format_is_palette(uint32_t fmt);
 int sun4i_backend_update_layer_coord(struct sun4i_backend *backend,
 				     int layer, struct drm_plane *plane);
 int sun4i_backend_update_layer_formats(struct sun4i_backend *backend,

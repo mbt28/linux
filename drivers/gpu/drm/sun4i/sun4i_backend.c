@@ -18,6 +18,7 @@
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_color_mgmt.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_fb_dma_helper.h>
 #include <drm/drm_fourcc.h>
@@ -94,6 +95,42 @@ static void sun4i_backend_disable_color_correction(struct sunxi_engine *engine)
 			   SUN4I_BACKEND_OCCTL_ENABLE, 0);
 }
 
+/*
+ * The layers' palette is the CRTC's GAMMA_LUT, or a grey ramp without one.
+ * The palette formats have no alpha: every entry is opaque. The RAM is
+ * not double-buffered, so a new palette shows at once.
+ */
+static void sun4i_backend_update_palette(struct sun4i_backend *backend,
+					 struct drm_crtc_state *crtc_state)
+{
+	u32 offset = backend->quirks->palette_offset;
+	const struct drm_color_lut *lut = NULL;
+	unsigned int i;
+
+	if (!offset)
+		return;
+
+	if (!crtc_state->color_mgmt_changed &&
+	    !drm_atomic_crtc_needs_modeset(crtc_state))
+		return;
+
+	if (crtc_state->gamma_lut)
+		lut = crtc_state->gamma_lut->data;
+
+	for (i = 0; i < SUN4I_BACKEND_PALETTE_SIZE; i++) {
+		u32 r = i, g = i, b = i;
+
+		if (lut) {
+			r = drm_color_lut_extract(lut[i].red, 8);
+			g = drm_color_lut_extract(lut[i].green, 8);
+			b = drm_color_lut_extract(lut[i].blue, 8);
+		}
+
+		regmap_write(backend->engine.regs, offset + 4 * i,
+			     0xff000000 | r << 16 | g << 8 | b);
+	}
+}
+
 static void sun4i_backend_commit(struct sunxi_engine *engine,
 				 struct drm_crtc *crtc,
 				 struct drm_atomic_commit *state)
@@ -102,6 +139,7 @@ static void sun4i_backend_commit(struct sunxi_engine *engine,
 
 	DRM_DEBUG_DRIVER("Committing changes\n");
 
+	sun4i_backend_update_palette(backend, crtc->state);
 	sun4i_writeback_load(backend);
 
 	regmap_write(engine->regs, SUN4I_BACKEND_REGBUFFCTL_REG,
@@ -163,6 +201,22 @@ static int sun4i_backend_drm_format_to_layer(u32 format, u32 *mode)
 		*mode = SUN4I_BACKEND_LAY_FBFMT_RGB565;
 		break;
 
+	case DRM_FORMAT_C1:
+		*mode = SUN4I_BACKEND_LAY_FBFMT_1BPP;
+		break;
+
+	case DRM_FORMAT_C2:
+		*mode = SUN4I_BACKEND_LAY_FBFMT_2BPP;
+		break;
+
+	case DRM_FORMAT_C4:
+		*mode = SUN4I_BACKEND_LAY_FBFMT_4BPP;
+		break;
+
+	case DRM_FORMAT_C8:
+		*mode = SUN4I_BACKEND_LAY_FBFMT_8BPP;
+		break;
+
 	default:
 		return -EINVAL;
 	}
@@ -170,10 +224,18 @@ static int sun4i_backend_drm_format_to_layer(u32 format, u32 *mode)
 	return 0;
 }
 
+/*
+ * The palette formats are only offered by the planes of a backend whose
+ * palette RAM is known (sun4i_layer.c).
+ */
 static const uint32_t sun4i_backend_formats[] = {
 	DRM_FORMAT_ARGB1555,
 	DRM_FORMAT_ARGB4444,
 	DRM_FORMAT_ARGB8888,
+	DRM_FORMAT_C1,
+	DRM_FORMAT_C2,
+	DRM_FORMAT_C4,
+	DRM_FORMAT_C8,
 	DRM_FORMAT_RGB565,
 	DRM_FORMAT_RGB888,
 	DRM_FORMAT_RGBA4444,
@@ -184,6 +246,12 @@ static const uint32_t sun4i_backend_formats[] = {
 	DRM_FORMAT_YUYV,
 	DRM_FORMAT_YVYU,
 };
+
+bool sun4i_backend_format_is_palette(uint32_t fmt)
+{
+	return fmt == DRM_FORMAT_C1 || fmt == DRM_FORMAT_C2 ||
+	       fmt == DRM_FORMAT_C4 || fmt == DRM_FORMAT_C8;
+}
 
 bool sun4i_backend_format_is_supported(uint32_t fmt, uint64_t modifier)
 {
@@ -290,9 +358,10 @@ int sun4i_backend_update_layer_formats(struct sun4i_backend *backend,
 	u32 val;
 	int ret;
 
-	/* Clear the YUV mode */
+	/* Clear the YUV and palette modes */
 	regmap_update_bits(backend->engine.regs, SUN4I_BACKEND_ATTCTL_REG0(layer),
-			   SUN4I_BACKEND_ATTCTL_REG0_LAY_YUVEN, 0);
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_YUVEN |
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_MASK, 0);
 
 	val = SUN4I_BACKEND_ATTCTL_REG0_LAY_GLBALPHA(state->alpha >> 8);
 	if (state->alpha != DRM_BLEND_ALPHA_OPAQUE)
@@ -312,9 +381,25 @@ int sun4i_backend_update_layer_formats(struct sun4i_backend *backend,
 		return ret;
 	}
 
+	/*
+	 * A palette layer holds indexes into the palette RAM, packed as
+	 * DRM packs C1, C2 and C4: the first pixel in the high bits of
+	 * each byte.
+	 */
+	if (sun4i_backend_format_is_palette(fb->format->format)) {
+		if (fb->format->format != DRM_FORMAT_C8)
+			val |= SUN4I_BACKEND_LAY_FBPS_MSB_FIRST;
+
+		regmap_update_bits(backend->engine.regs,
+				   SUN4I_BACKEND_ATTCTL_REG0(layer),
+				   SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_MASK,
+				   SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_PALETTE);
+	}
+
 	regmap_update_bits(backend->engine.regs,
 			   SUN4I_BACKEND_ATTCTL_REG1(layer),
-			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBFMT, val);
+			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBFMT |
+			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBPS, val);
 
 	return 0;
 }
@@ -333,12 +418,14 @@ int sun4i_backend_update_layer_frontend(struct sun4i_backend *backend,
 
 	regmap_update_bits(backend->engine.regs,
 			   SUN4I_BACKEND_ATTCTL_REG0(layer),
-			   SUN4I_BACKEND_ATTCTL_REG0_LAY_VDOEN,
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_VDOEN |
+			   SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_MASK,
 			   SUN4I_BACKEND_ATTCTL_REG0_LAY_VDOEN);
 
 	regmap_update_bits(backend->engine.regs,
 			   SUN4I_BACKEND_ATTCTL_REG1(layer),
-			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBFMT, val);
+			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBFMT |
+			   SUN4I_BACKEND_ATTCTL_REG1_LAY_FBPS, val);
 
 	return 0;
 }
@@ -381,8 +468,14 @@ int sun4i_backend_update_layer_buffer(struct sun4i_backend *backend,
 	if (fb->format->is_yuv)
 		return sun4i_backend_update_yuv_buffer(backend, fb, dma_addr);
 
-	/* Write the 32 lower bits of the address (in bits) */
+	/*
+	 * Write the 32 lower bits of the address (in bits). C1, C2 and C4
+	 * lines can start inside a byte.
+	 */
 	lo_paddr = dma_addr << 3;
+	lo_paddr += (state->src_x >> 16) %
+		    drm_format_info_block_width(fb->format, 0) *
+		    drm_format_info_bpp(fb->format, 0);
 	DRM_DEBUG_DRIVER("Setting address lower bits to 0x%x\n", lo_paddr);
 	regmap_write(backend->engine.regs,
 		     SUN4I_BACKEND_LAYFB_L32ADD_REG(layer),
@@ -518,6 +611,13 @@ static int sun4i_backend_atomic_check(struct sunxi_engine *engine,
 	unsigned int i;
 
 	DRM_DEBUG_DRIVER("Starting checking our planes\n");
+
+	if (crtc_state->gamma_lut &&
+	    drm_color_lut_size(crtc_state->gamma_lut) != engine->lut_size) {
+		DRM_DEBUG_DRIVER("GAMMA_LUT is not %u entries\n",
+				 engine->lut_size);
+		return -EINVAL;
+	}
 
 	if (!crtc_state->planes_changed)
 		return 0;
@@ -986,6 +1086,10 @@ static int sun4i_backend_bind(struct device *dev, struct device *master,
 
 	backend->quirks = quirks;
 
+	/* The palette of the palette formats is the CRTC's GAMMA_LUT */
+	if (quirks->palette_offset)
+		backend->engine.lut_size = SUN4I_BACKEND_PALETTE_SIZE;
+
 	return 0;
 
 err_disable_ram_clk:
@@ -1061,6 +1165,7 @@ static const struct sun4i_backend_quirks suniv_f1c100s_backend_quirks = {
 	.hwc_pattern_offset = SUNIV_BACKEND_HWCPATTERN_OFF,
 	.hwc_pattern_size = SUNIV_BACKEND_HWCPATTERN_SIZE,
 	.hwc_palette_offset = SUNIV_BACKEND_HWCPALETTE_OFF,
+	.palette_offset = SUNIV_BACKEND_PALETTE_OFF,
 	.has_writeback = true,
 };
 

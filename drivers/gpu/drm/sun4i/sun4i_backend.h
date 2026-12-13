@@ -63,11 +63,15 @@
 #define SUN4I_BACKEND_CKMAX_REG			0x880
 #define SUN4I_BACKEND_CKMIN_REG			0x884
 #define SUN4I_BACKEND_CKCFG_REG			0x888
+/* each of red, green and blue: match from CKMIN to CKMAX */
+#define SUN4I_BACKEND_CKCFG_MATCH_INSIDE		0x2a
 #define SUN4I_BACKEND_ATTCTL_REG0(l)		(0x890 + (0x4 * (l)))
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_GLBALPHA_MASK	GENMASK(31, 24)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_GLBALPHA(x)		((x) << 24)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_MASK	GENMASK(23, 22)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_WORKMOD_PALETTE	(1 << 22)
+#define SUN4I_BACKEND_ATTCTL_REG0_LAY_CKMOD_MASK	GENMASK(19, 18)
+#define SUN4I_BACKEND_ATTCTL_REG0_LAY_CKMOD_MATCH		(1 << 18)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PIPESEL_MASK	BIT(15)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PIPESEL(x)		((x) << 15)
 #define SUN4I_BACKEND_ATTCTL_REG0_LAY_PRISEL_MASK	GENMASK(11, 10)
@@ -220,6 +224,9 @@ struct sun4i_backend_quirks {
 	 */
 	u32 palette_offset;
 
+	/* the planes have the colorkey property */
+	bool has_color_key;
+
 	/* the composed frame can be written back to memory */
 	bool has_writeback;
 };
@@ -260,6 +267,8 @@ void sun4i_backend_layer_enable(struct sun4i_backend *backend,
 				int layer, bool enable);
 bool sun4i_backend_format_is_supported(uint32_t fmt, uint64_t modifier);
 bool sun4i_backend_format_is_palette(uint32_t fmt);
+void sun4i_backend_update_layer_color_key(struct sun4i_backend *backend,
+					  int layer, struct drm_plane *plane);
 int sun4i_backend_update_layer_coord(struct sun4i_backend *backend,
 				     int layer, struct drm_plane *plane);
 int sun4i_backend_update_layer_formats(struct sun4i_backend *backend,

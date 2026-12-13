@@ -1260,6 +1260,18 @@ FWHT Flags
 
 .. _v4l2-codec-stateless-mpeg2:
 
+The MPEG-2 controls also describe MPEG-1 (ISO/IEC 11172-2) pictures, for
+``V4L2_PIX_FMT_MPEG1_SLICE``. MPEG-1 has no sequence or picture extension,
+so the fields that come from them take the values MPEG-1 implies:
+``chroma_format`` 1 (4:2:0) and ``V4L2_MPEG2_SEQ_FLAG_PROGRESSIVE`` in the
+sequence; a ``picture_structure`` of ``V4L2_MPEG2_PIC_FRAME``, an
+``intra_dc_precision`` of 0 (8 bits), ``V4L2_MPEG2_PIC_FLAG_FRAME_PRED_DCT``
+and ``V4L2_MPEG2_PIC_FLAG_PROGRESSIVE`` in the picture, with both
+``f_code[0]`` entries holding the forward_f_code of the picture header and
+both ``f_code[1]`` entries its backward_f_code. Its full_pel_forward_vector
+and full_pel_backward_vector go into the two ``FULL_PEL`` picture flags,
+which only MPEG-1 has.
+
 ``V4L2_CID_STATELESS_MPEG2_SEQUENCE (struct)``
     Specifies the sequence parameters (as extracted from the bitstream) for the
     associated MPEG-2 slice data. This includes fields matching the syntax
@@ -1415,6 +1427,12 @@ FWHT Flags
     * - ``V4L2_MPEG2_PIC_FLAG_PROGRESSIVE``
       - 0x00000080
       - Indicates whether the current frame is progressive.
+    * - ``V4L2_MPEG2_PIC_FLAG_FULL_PEL_FORWARD``
+      - 0x00000100
+      - MPEG-1 only: the forward motion vectors are in full pels.
+    * - ``V4L2_MPEG2_PIC_FLAG_FULL_PEL_BACKWARD``
+      - 0x00000200
+      - MPEG-1 only: the backward motion vectors are in full pels.
 
 .. raw:: latex
 

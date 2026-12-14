@@ -4312,7 +4312,9 @@ AV1 Tx mode as described in section 6.8.21 "TX mode semantics" of :ref:`av1`.
     Specifies the video object layer parameters (as extracted from the
     bitstream) for the associated MPEG-4 Part 2 VOP data, as specified by
     :ref:`mpeg4part2`. Only rectangular layers of 8-bit 4:2:0 video are
-    covered: no shapes, static sprites, scalability or NEWPRED.
+    covered: no shapes, static sprites, scalability or NEWPRED. Layers with
+    a short video header carry H.263 pictures, see
+    ``V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER``.
 
 .. c:type:: v4l2_ctrl_mpeg4_vol
 
@@ -4388,6 +4390,21 @@ AV1 Tx mode as described in section 6.8.21 "TX mode semantics" of :ref:`av1`.
 	the chroma vectors of field-predicted macroblocks differently from
 	:ref:`mpeg4part2`, rounding their vertical component down. Decoders
 	set it as they detect such streams.
+    * - ``V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER``
+      - 0x00000080
+      - The VOPs are H.263 pictures (``short_video_header``): I and P
+	pictures of H.263 baseline, or of H.263 with none of its optional
+	modes but slices (Annex K), or Sorenson Spark pictures. Their own
+	picture headers are parsed by the application: the VOP control's
+	``vop_coding_type``, its ``V4L2_MPEG4_VOP_FLAG_ROUNDING_TYPE`` flag
+	(from H.263's ``RTYPE``) and, for P pictures, ``vop_fcode_forward``
+	set to 1. None of the other VOL flags but ``RESYNC_MARKER_DISABLE``
+	can be set, nor ``sprite_enable``.
+    * - ``V4L2_MPEG4_VOL_FLAG_SORENSON_ESCAPE``
+      - 0x00000100
+      - With ``V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER``: the pictures use the
+	escape coding of Sorenson Spark's picture format 1, with 7- or
+	11-bit levels. Format 0 uses H.263's.
 
 ``V4L2_CID_STATELESS_MPEG4_VOP (struct)``
     Specifies the parameters of the video object plane (as extracted from the
@@ -4512,7 +4529,10 @@ AV1 Tx mode as described in section 6.8.21 "TX mode semantics" of :ref:`av1`.
     bitstream order: one element for a VOP without resync markers, and one
     more per resync marker otherwise. Applications find the resync markers
     and parse the video packet headers that follow them; any header extension
-    is skipped by ``data_bit_offset``.
+    is skipped by ``data_bit_offset``. With the short video header, a packet
+    starts at each GOB with a header, or at each slice: its
+    ``macroblock_number`` is that of the GOB's first macroblock or the
+    slice's ``MBA``, and its ``quant_scale`` the ``GQUANT`` or ``SQUANT``.
 
 .. c:type:: v4l2_ctrl_mpeg4_video_packet
 

@@ -128,6 +128,8 @@
 
 #define VE_DEC_MPEG_VOPHDR			(VE_ENGINE_DEC_MPEG + 0x04)
 
+/* H.263 pictures: MPEG-4 VOPs with a short video header */
+#define VE_DEC_MPEG_VOPHDR_SHORT_VIDEO_HEADER		BIT(31)
 #define VE_DEC_MPEG_VOPHDR_INTERLACED			BIT(30)
 #define VE_DEC_MPEG_VOPHDR_BWD_REF_GMC			BIT(29)
 #define VE_DEC_MPEG_VOPHDR_B_VOP			BIT(28)
@@ -140,6 +142,14 @@
 /* S VOPs: the warping points up to the last one that moved */
 #define VE_DEC_MPEG_VOPHDR_SPRITE_POINTS_USED(n)	SHIFT_AND_MASK_BITS(n, 21, 20)
 #define VE_DEC_MPEG_VOPHDR_ROUNDING_TYPE		BIT(17)
+/*
+ * With the short video header: the last macroblock before the column a video
+ * packet starts in, on the row below, predicts its motion vector from the left
+ * one only, as H.263 slices (Annex K) want; not from above right as MPEG-4.
+ */
+#define VE_DEC_MPEG_VOPHDR_H263_MV_PRED			BIT(15)
+/* with the short video header: Sorenson Spark's 7/11-bit escape levels */
+#define VE_DEC_MPEG_VOPHDR_SORENSON_ESCAPE		BIT(11)
 #define VE_DEC_MPEG_VOPHDR_INTRA_DC_VLC_THR(t)		SHIFT_AND_MASK_BITS(t, 10, 8)
 #define VE_DEC_MPEG_VOPHDR_TOP_FIELD_FIRST		BIT(7)
 #define VE_DEC_MPEG_VOPHDR_ALTERNATE_VERTICAL_SCAN	BIT(6)

@@ -363,6 +363,11 @@ static int cedrus_mpeg4_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 	    (vop->vop_coding_type == V4L2_MPEG4_VOP_CODING_TYPE_S && !gmc))
 		return -EOPNOTSUPP;
 
+	/* H.263 has I and P pictures only */
+	if (vol->flags & V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER &&
+	    vop->vop_coding_type > V4L2_MPEG4_VOP_CODING_TYPE_P)
+		return -EINVAL;
+
 	ret = cedrus_mpeg4_check_packets(ctx, run->mpeg4.packets,
 					 run->mpeg4.num_packets, size);
 	if (ret)
@@ -439,6 +444,11 @@ static int cedrus_mpeg4_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 		reg |= VE_DEC_MPEG_VOPHDR_FCODE_FORWARD(vop->vop_fcode_forward);
 	if (vop->vop_coding_type == V4L2_MPEG4_VOP_CODING_TYPE_B)
 		reg |= VE_DEC_MPEG_VOPHDR_FCODE_BACKWARD(vop->vop_fcode_backward);
+	if (vol->flags & V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER)
+		reg |= VE_DEC_MPEG_VOPHDR_SHORT_VIDEO_HEADER |
+		       VE_DEC_MPEG_VOPHDR_H263_MV_PRED;
+	if (vol->flags & V4L2_MPEG4_VOL_FLAG_SORENSON_ESCAPE)
+		reg |= VE_DEC_MPEG_VOPHDR_SORENSON_ESCAPE;
 	cedrus_write(dev, VE_DEC_MPEG_VOPHDR, reg);
 
 	/* The width in macroblocks, also rounded up to even. */

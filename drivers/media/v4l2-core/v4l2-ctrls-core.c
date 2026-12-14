@@ -1120,6 +1120,18 @@ static int std_validate_compound(const struct v4l2_ctrl *ctrl, u32 idx,
 		    p_mpeg4_vol->no_of_sprite_warping_points > 4 ||
 		    p_mpeg4_vol->sprite_warping_accuracy > 3)
 			return -EINVAL;
+		/* H.263 pictures have none of the MPEG-4 tools */
+		if ((p_mpeg4_vol->flags & V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER) &&
+		    ((p_mpeg4_vol->flags & (V4L2_MPEG4_VOL_FLAG_INTERLACED |
+					    V4L2_MPEG4_VOL_FLAG_QUANT_TYPE |
+					    V4L2_MPEG4_VOL_FLAG_QUARTER_SAMPLE |
+					    V4L2_MPEG4_VOL_FLAG_DATA_PARTITIONED |
+					    V4L2_MPEG4_VOL_FLAG_REVERSIBLE_VLC)) ||
+		     p_mpeg4_vol->sprite_enable))
+			return -EINVAL;
+		if ((p_mpeg4_vol->flags & V4L2_MPEG4_VOL_FLAG_SORENSON_ESCAPE) &&
+		    !(p_mpeg4_vol->flags & V4L2_MPEG4_VOL_FLAG_SHORT_VIDEO_HEADER))
+			return -EINVAL;
 		zero_reserved(*p_mpeg4_vol);
 		break;
 

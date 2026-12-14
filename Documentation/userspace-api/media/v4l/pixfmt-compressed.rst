@@ -149,6 +149,8 @@ Compressed Formats
 	quantisation matrices through the
 	``V4L2_CID_STATELESS_MPEG4_QUANTISATION`` control.
 	See the :ref:`associated Codec Control IDs <v4l2-codec-stateless-mpeg4>`.
+	H.263 and Sorenson Spark pictures are passed the same way, as VOPs
+	with a short video header.
 	Exactly one output and one capture buffer must be provided for use with
 	this pixel format.
     * .. _V4L2-PIX-FMT-XVID:

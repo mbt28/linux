@@ -36,6 +36,9 @@ struct cedrus_h264_sram_ref_pic {
 	__le32	reserved;
 } __packed;
 
+#define CEDRUS_H264_FRAME_INFO_TOP_LONG_TERM	BIT(0)
+#define CEDRUS_H264_FRAME_INFO_BOT_LONG_TERM	BIT(4)
+
 #define CEDRUS_H264_FRAME_NUM		18
 
 #define CEDRUS_NEIGHBOR_INFO_BUF_SIZE	(32 * SZ_1K)
@@ -129,6 +132,15 @@ static int cedrus_write_frame_list(struct cedrus_ctx *ctx,
 				    dpb->top_field_order_cnt,
 				    dpb->bottom_field_order_cnt,
 				    &pic_list[position]);
+
+		/*
+		 * Temporal direct prediction does not scale the motion
+		 * vectors that refer to a long-term picture.
+		 */
+		if (dpb->flags & V4L2_H264_DPB_ENTRY_FLAG_LONG_TERM)
+			pic_list[position].frame_info |=
+				cpu_to_le32(CEDRUS_H264_FRAME_INFO_TOP_LONG_TERM |
+					    CEDRUS_H264_FRAME_INFO_BOT_LONG_TERM);
 	}
 
 	if (output >= 0)

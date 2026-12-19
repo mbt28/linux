@@ -570,8 +570,23 @@ static void sun4i_usb_phy0_reroute(struct sun4i_usb_phy_data *data, int id_det)
 
 	regval = readl(data->base + REG_PHY_OTGCTL);
 	if (id_det == 0) {
+		struct sun4i_usb_phy *phy0 = &data->phys[0];
+
 		/* Host mode. Route phy0 to EHCI/OHCI */
 		regval &= ~OTGCTL_ROUTE_MUSB;
+
+		/*
+		 * phy_init() clears SIDDQ in the HCI's PHY control register
+		 * only for the first user of phy0. If that was the MUSB,
+		 * EHCI0/OHCI0 were still held in reset then, and releasing
+		 * their reset later sets SIDDQ again: the PHY's host side
+		 * stays powered down and nothing enumerates. Clear it again
+		 * whenever phy0 goes to the HCI.
+		 */
+		if (phy0->pmu && data->cfg->hci_phy_ctl_clear)
+			writel(readl(phy0->pmu + REG_HCI_PHY_CTL) &
+			       ~data->cfg->hci_phy_ctl_clear,
+			       phy0->pmu + REG_HCI_PHY_CTL);
 	} else {
 		/* Peripheral mode. Route phy0 to MUSB */
 		regval |= OTGCTL_ROUTE_MUSB;

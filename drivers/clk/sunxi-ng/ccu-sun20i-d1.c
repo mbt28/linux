@@ -199,8 +199,10 @@ static CLK_FIXED_FACTOR_HWS(pll_audio0_clk, "pll-audio0",
 			    pll_audio0_4x_hws, 4, 1, 0);
 
 /*
- * PLL_AUDIO1 doesn't need Fractional-N. The output is usually 614.4 MHz for
- * audio. The ADC or DAC should divide the PLL output further to 24.576 MHz.
+ * PLL_AUDIO1 doesn't need Fractional-N. The VCO runs at 3072 MHz (24 MHz x
+ * 128), so pll-audio1-div5 is 614.4 MHz and the ADC or DAC divides it by 25
+ * to exactly 24.576 MHz. 24.576 MHz is 24 MHz x 128/125: no VCO below
+ * 3072 MHz reaches it, and 614.4 MHz itself is not 24 MHz x N / M.
  */
 #define SUN20I_D1_PLL_AUDIO1_REG		0x080
 static struct ccu_nm pll_audio1_clk = {
@@ -209,7 +211,7 @@ static struct ccu_nm pll_audio1_clk = {
 	.n		= _SUNXI_CCU_MULT_MIN(8, 8, 12),
 	.m		= _SUNXI_CCU_DIV(1, 1),
 	.min_rate	= 180000000U,
-	.max_rate	= 3000000000U,
+	.max_rate	= 3072000000U,
 	.common		= {
 		.reg		= 0x080,
 		.hw.init	= CLK_HW_INIT_PARENTS_DATA("pll-audio1", osc24M,

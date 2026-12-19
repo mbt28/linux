@@ -287,6 +287,7 @@ dtb-$(CONFIG_MACH_SUNIV) += \
 	suniv-f1c200s-lctech-pi.dtb \
 	suniv-f1c200s-lctech-pi-composite.dtb \
 	suniv-f1c200s-lctech-pi-er-tft050-6.dtb \
+	suniv-f1c200s-lctech-pi-lehu.dtb \
 	suniv-f1c200s-popstick-v1.1.dtb
 suniv-f1c200s-lctech-pi-composite-dtbs += \
 	suniv-f1c200s-lctech-pi.dtb suniv-f1c200s-lctech-pi-composite.dtbo

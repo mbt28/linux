@@ -96,8 +96,22 @@ static int cedrus_s_ctrl(struct v4l2_ctrl *ctrl)
 		return -EBUSY;
 
 	ctx->rotation_req = ctrl->val;
+	ctx->rotation_user = true;
 	cedrus_update_cap_format(ctx);
 	return 0;
+}
+
+/*
+ * sunxi_cedrus.rotation is for H.264 video on a display mounted rotated.
+ * A JPEG context starts unrotated unless user space has already set
+ * V4L2_CID_ROTATE: called when the OUTPUT format becomes JPEG.
+ */
+void cedrus_jpeg_default_rotation(struct cedrus_ctx *ctx)
+{
+	if (!ctx->rotate_ctrl || ctx->rotation_user)
+		return;
+	v4l2_ctrl_s_ctrl(ctx->rotate_ctrl, 0);
+	ctx->rotation_user = false;
 }
 
 static const struct v4l2_ctrl_ops cedrus_ctrl_ops = {
@@ -111,7 +125,7 @@ static const struct v4l2_ctrl_ops cedrus_ctrl_ops = {
  */
 static unsigned int cedrus_default_rotation;
 module_param_named(rotation, cedrus_default_rotation, uint, 0644);
-MODULE_PARM_DESC(rotation, "Default rotation of decoded H.264 frames, degrees clockwise (0, 90, 180, 270)");
+MODULE_PARM_DESC(rotation, "Default rotation of decoded H.264 frames, degrees clockwise (0, 90, 180, 270); JPEG starts at 0");
 
 static const struct cedrus_control cedrus_controls[] = {
 	{
@@ -340,6 +354,7 @@ static int cedrus_init_ctrls(struct cedrus_dev *dev, struct cedrus_ctx *ctx)
 	}
 
 	if (cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED))
+		ctx->rotate_ctrl =
 		v4l2_ctrl_new_std(hdl, &cedrus_ctrl_ops, V4L2_CID_ROTATE,
 				  0, 270, 90,
 				  cedrus_default_rotation % 360 / 90 * 90);
@@ -352,6 +367,7 @@ static int cedrus_init_ctrls(struct cedrus_dev *dev, struct cedrus_ctx *ctx)
 
 	ctx->fh.ctrl_handler = hdl;
 	v4l2_ctrl_handler_setup(hdl);
+	ctx->rotation_user = false;	/* the setup was not user space */
 
 	return 0;
 }

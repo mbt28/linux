@@ -174,6 +174,14 @@ static irqreturn_t cedrus_irq(int irq, void *data)
 	ctx->current_codec->irq_disable(ctx);
 	ctx->current_codec->irq_clear(ctx);
 
+	/* A codec with a second pass (JPEG rotation) carries on. */
+	if (status == CEDRUS_IRQ_OK && ctx->current_codec->irq_next &&
+	    ctx->current_codec->irq_next(ctx)) {
+		schedule_delayed_work(&dev->watchdog_work,
+				      msecs_to_jiffies(2000));
+		return IRQ_HANDLED;
+	}
+
 	if (status == CEDRUS_IRQ_ERROR)
 		state = VB2_BUF_STATE_ERROR;
 	else

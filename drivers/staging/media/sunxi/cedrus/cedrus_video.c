@@ -255,14 +255,16 @@ static int cedrus_g_fmt_vid_out(struct file *file, void *priv,
 }
 
 /*
- * The rotation that applies: H.264 only. The H.265 engine's secondary
+ * The rotation that applies: H.264 (the secondary output while decoding)
+ * and JPEG (a rotate pass after decoding). The H.265 engine's secondary
  * output (VE_DEC_H265_SDRT_*, line stride in 0xcc) only scales down on the
  * D1: no setting of its control registers rotates it.
  */
 static unsigned int cedrus_effective_rotation(struct cedrus_ctx *ctx)
 {
 	if (!cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED) ||
-	    ctx->src_fmt.pixelformat != V4L2_PIX_FMT_H264_SLICE)
+	    (ctx->src_fmt.pixelformat != V4L2_PIX_FMT_H264_SLICE &&
+	     ctx->src_fmt.pixelformat != V4L2_PIX_FMT_JPEG))
 		return 0;
 
 	return ctx->rotation_req;
@@ -435,6 +437,7 @@ static int cedrus_s_fmt_vid_out_p(struct cedrus_ctx *ctx,
 		break;
 	case V4L2_PIX_FMT_JPEG:
 		ctx->current_codec = &cedrus_dec_ops_jpeg;
+		cedrus_jpeg_default_rotation(ctx);
 		break;
 	}
 

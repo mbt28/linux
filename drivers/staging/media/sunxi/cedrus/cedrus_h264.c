@@ -7,6 +7,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/sizes.h>
 #include <linux/types.h>
 
 #include <media/videobuf2-dma-contig.h>
@@ -73,14 +74,180 @@ static void cedrus_fill_ref_pic(struct cedrus_ctx *ctx,
 {
 	struct vb2_buffer *vbuf = &buf->m2m_buf.vb.vb2_buf;
 
+	/* rotation: a picture without a slot was never decoded here */
+	if (ctx->rotation && !buf->codec.h264.slot)
+		return;
+
 	pic->top_field_order_cnt = cpu_to_le32(top_field_order_cnt);
 	pic->bottom_field_order_cnt = cpu_to_le32(bottom_field_order_cnt);
 	pic->frame_info = cpu_to_le32(buf->codec.h264.pic_type << 8);
+
+	if (ctx->rotation) {
+		dma_addr_t base =
+			ctx->codec.h264.slots[buf->codec.h264.slot - 1].dma;
+		dma_addr_t mv_col = base + ctx->codec.h264.slot_mv_col_offset;
+
+		pic->luma_ptr = cpu_to_le32(base);
+		pic->chroma_ptr = cpu_to_le32(base +
+			ctx->ref_fmt.bytesperline * ctx->ref_fmt.height);
+		pic->mv_col_top_ptr = cpu_to_le32(mv_col);
+		pic->mv_col_bot_ptr = cpu_to_le32(mv_col +
+			ctx->codec.h264.slot_mv_col_size / 2);
+		return;
+	}
 
 	pic->luma_ptr = cpu_to_le32(cedrus_dst_buf_addr(ctx, vbuf, 0));
 	pic->chroma_ptr = cpu_to_le32(cedrus_dst_buf_addr(ctx, vbuf, 1));
 	pic->mv_col_top_ptr = cpu_to_le32(cedrus_h264_mv_col_buf_addr(buf, 0));
 	pic->mv_col_bot_ptr = cpu_to_le32(cedrus_h264_mv_col_buf_addr(buf, 1));
+}
+
+static unsigned int cedrus_h264_mv_col_size(struct cedrus_ctx *ctx,
+					    const struct v4l2_ctrl_h264_sps *sps)
+{
+	unsigned int field_size;
+
+	field_size = DIV_ROUND_UP(ctx->src_fmt.width, 16) *
+		DIV_ROUND_UP(ctx->src_fmt.height, 16) * 16;
+	if (!(sps->flags & V4L2_H264_SPS_FLAG_DIRECT_8X8_INFERENCE))
+		field_size = field_size * 2;
+	if (!(sps->flags & V4L2_H264_SPS_FLAG_FRAME_MBS_ONLY))
+		field_size = field_size * 2;
+
+	return field_size * 2;
+}
+
+static int cedrus_h264_alloc_slot(struct cedrus_ctx *ctx, unsigned int slot)
+{
+	if (ctx->codec.h264.slots[slot].buf)
+		return 0;
+
+	/* Only the VE touches it: no kernel mapping. */
+	ctx->codec.h264.slots[slot].buf =
+		dma_alloc_attrs(ctx->dev->dev, ctx->codec.h264.slot_size,
+				&ctx->codec.h264.slots[slot].dma,
+				GFP_KERNEL, DMA_ATTR_NO_KERNEL_MAPPING);
+
+	return ctx->codec.h264.slots[slot].buf ? 0 : -ENOMEM;
+}
+
+/*
+ * Rotation: the CAPTURE buffer gets only the rotated copy. The picture the
+ * VE decodes into, which later frames reference, goes to a reference slot
+ * (with its co-located motion vectors) that the buffer keeps only while
+ * its frame is in the DPB. So the slots in use are the DPB's frames plus
+ * the one being decoded, however many CAPTURE buffers user space holds for
+ * display. They are allocated with the first frame, as many as the SPS
+ * allows references plus one, and kept until the stream stops.
+ */
+static int cedrus_h264_assign_slot(struct cedrus_ctx *ctx,
+				   struct cedrus_run *run,
+				   struct vb2_queue *cap_q,
+				   struct cedrus_buffer *output_buf,
+				   bool output_in_dpb)
+{
+	const struct v4l2_ctrl_h264_decode_params *decode =
+		run->h264.decode_params;
+	unsigned long dpb_slots = 0, owned = 0;
+	unsigned int i, slot;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(decode->dpb); i++) {
+		const struct v4l2_h264_dpb_entry *dpb = &decode->dpb[i];
+		struct vb2_buffer *vb;
+		unsigned int s;
+
+		if (!(dpb->flags & V4L2_H264_DPB_ENTRY_FLAG_VALID))
+			continue;
+
+		vb = vb2_find_buffer(cap_q, dpb->reference_ts);
+		if (!vb)
+			continue;
+
+		s = vb2_to_cedrus_buffer(vb)->codec.h264.slot;
+		if (s)
+			dpb_slots |= BIT(s - 1);
+	}
+
+	/* A second field decodes into its frame's slot. */
+	if (output_in_dpb && output_buf->codec.h264.slot)
+		dpb_slots |= BIT(output_buf->codec.h264.slot - 1);
+	else
+		output_buf->codec.h264.slot = 0;
+
+	/* Pictures that left the DPB give their slots back. */
+	for (i = 0; i < vb2_get_num_buffers(cap_q); i++) {
+		struct vb2_buffer *vb = vb2_get_buffer(cap_q, i);
+		struct cedrus_buffer *buf;
+		unsigned int s;
+
+		if (!vb)
+			continue;
+
+		buf = vb2_to_cedrus_buffer(vb);
+		s = buf->codec.h264.slot;
+		if (s && !(dpb_slots & BIT(s - 1)))
+			buf->codec.h264.slot = s = 0;
+		if (s)
+			owned |= BIT(s - 1);
+	}
+
+	if (output_buf->codec.h264.slot)
+		return 0;
+
+	slot = find_first_zero_bit(&owned, CEDRUS_H264_SLOTS);
+	if (slot >= CEDRUS_H264_SLOTS)
+		return -EBUSY;
+
+	if (!ctx->codec.h264.slot_size) {
+		const struct v4l2_ctrl_h264_sps *sps = run->h264.sps;
+
+		ctx->codec.h264.slot_mv_col_size =
+			cedrus_h264_mv_col_size(ctx, sps);
+		ctx->codec.h264.slot_mv_col_offset =
+			ALIGN(cedrus_nv12_size(&ctx->ref_fmt), SZ_4K);
+		ctx->codec.h264.slot_size =
+			ctx->codec.h264.slot_mv_col_offset +
+			ctx->codec.h264.slot_mv_col_size;
+
+		/*
+		 * All the slots the stream can use, now: a contiguous
+		 * allocation in the middle of a stream can fail once CMA is
+		 * fragmented. More are allocated only if the DPB outgrows
+		 * max_num_ref_frames.
+		 */
+		for (i = 0; i <= sps->max_num_ref_frames &&
+			    i < CEDRUS_H264_SLOTS; i++) {
+			ret = cedrus_h264_alloc_slot(ctx, i);
+			if (ret)
+				return ret;
+		}
+	}
+
+	ret = cedrus_h264_alloc_slot(ctx, slot);
+	if (ret)
+		return ret;
+
+	output_buf->codec.h264.slot = slot + 1;
+	return 0;
+}
+
+static void cedrus_h264_free_slots(struct cedrus_ctx *ctx)
+{
+	struct cedrus_dev *dev = ctx->dev;
+	unsigned int i;
+
+	for (i = 0; i < CEDRUS_H264_SLOTS; i++) {
+		if (!ctx->codec.h264.slots[i].buf)
+			continue;
+
+		dma_free_attrs(dev->dev, ctx->codec.h264.slot_size,
+			       ctx->codec.h264.slots[i].buf,
+			       ctx->codec.h264.slots[i].dma,
+			       DMA_ATTR_NO_KERNEL_MAPPING);
+		ctx->codec.h264.slots[i].buf = NULL;
+	}
+	ctx->codec.h264.slot_size = 0;
 }
 
 static int cedrus_write_frame_list(struct cedrus_ctx *ctx,
@@ -139,18 +306,15 @@ static int cedrus_write_frame_list(struct cedrus_ctx *ctx,
 	output_buf = vb2_to_cedrus_buffer(&run->dst->vb2_buf);
 	output_buf->codec.h264.position = position;
 
-	if (!output_buf->codec.h264.mv_col_buf_size) {
-		const struct v4l2_ctrl_h264_sps *sps = run->h264.sps;
-		unsigned int field_size;
+	if (ctx->rotation) {
+		int ret = cedrus_h264_assign_slot(ctx, run, cap_q, output_buf,
+						  output >= 0);
 
-		field_size = DIV_ROUND_UP(ctx->src_fmt.width, 16) *
-			DIV_ROUND_UP(ctx->src_fmt.height, 16) * 16;
-		if (!(sps->flags & V4L2_H264_SPS_FLAG_DIRECT_8X8_INFERENCE))
-			field_size = field_size * 2;
-		if (!(sps->flags & V4L2_H264_SPS_FLAG_FRAME_MBS_ONLY))
-			field_size = field_size * 2;
-
-		output_buf->codec.h264.mv_col_buf_size = field_size * 2;
+		if (ret)
+			return ret;
+	} else if (!output_buf->codec.h264.mv_col_buf_size) {
+		output_buf->codec.h264.mv_col_buf_size =
+			cedrus_h264_mv_col_size(ctx, run->h264.sps);
 		/* Buffer is never accessed by CPU, so we can skip kernel mapping. */
 		output_buf->codec.h264.mv_col_buf =
 			dma_alloc_attrs(dev->dev,
@@ -555,7 +719,20 @@ static int cedrus_h264_start(struct cedrus_ctx *ctx)
 {
 	struct cedrus_dev *dev = ctx->dev;
 	unsigned int pic_info_size;
+	struct vb2_queue *vq;
+	unsigned int i;
 	int ret;
+
+	/* codec is a union: no slots yet, and no buffer holds one */
+	memset(ctx->codec.h264.slots, 0, sizeof(ctx->codec.h264.slots));
+	ctx->codec.h264.slot_size = 0;
+	vq = v4l2_m2m_get_vq(ctx->fh.m2m_ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
+	for (i = 0; i < vb2_get_num_buffers(vq); i++) {
+		struct vb2_buffer *vb = vb2_get_buffer(vq, i);
+
+		if (vb)
+			vb2_to_cedrus_buffer(vb)->codec.h264.slot = 0;
+	}
 
 	/*
 	 * NOTE: All buffers allocated here are only used by HW, so we
@@ -675,6 +852,7 @@ static void cedrus_h264_stop(struct cedrus_ctx *ctx)
 			continue;
 
 		buf = vb2_to_cedrus_buffer(vb);
+		buf->codec.h264.slot = 0;
 
 		if (buf->codec.h264.mv_col_buf_size > 0) {
 			dma_free_attrs(dev->dev,
@@ -686,6 +864,8 @@ static void cedrus_h264_stop(struct cedrus_ctx *ctx)
 			buf->codec.h264.mv_col_buf_size = 0;
 		}
 	}
+
+	cedrus_h264_free_slots(ctx);
 
 	dma_free_attrs(dev->dev, CEDRUS_NEIGHBOR_INFO_BUF_SIZE,
 		       ctx->codec.h264.neighbor_info_buf,

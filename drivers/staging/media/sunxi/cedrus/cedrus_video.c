@@ -270,7 +270,7 @@ static unsigned int cedrus_effective_rotation(struct cedrus_ctx *ctx)
 
 /*
  * The CAPTURE format and, with rotation, the format of the unrotated
- * picture kept behind the rotated one. The VE writes the rotated copy of
+ * picture in the reference slots. The VE writes the rotated copy of
  * the whole coded picture with a stride of the coded height: the rows the
  * coded size adds below the picture end up left of it at 90 degrees.
  */
@@ -300,8 +300,7 @@ static int cedrus_cap_format(struct cedrus_ctx *ctx,
 			pix_fmt->height = ref_fmt->width;
 		}
 		pix_fmt->bytesperline = pix_fmt->width;
-		pix_fmt->sizeimage = cedrus_nv12_size(pix_fmt) +
-				     ref_fmt->sizeimage;
+		pix_fmt->sizeimage = cedrus_nv12_size(pix_fmt);
 		return 0;
 	}
 

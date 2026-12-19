@@ -263,6 +263,15 @@ struct sun8i_layer {
 	struct sun8i_vi_park		*park;
 	/* the other plane in the same UI channel (layers 0 and 1) */
 	struct sun8i_layer		*pair;
+	/*
+	 * The VI scaler and colour conversion setups last written, so an
+	 * update that changes neither (a new video frame) does not write
+	 * them again; checked against the enable bits read back, which the
+	 * other plane of a shared VI layer or a reset clears.
+	 */
+	u32				vsu_key[10];
+	u32				csc_key[3];
+	bool				vsu_valid, csc_valid;
 };
 
 /* the cursor's largest image: the park buffer holds one */

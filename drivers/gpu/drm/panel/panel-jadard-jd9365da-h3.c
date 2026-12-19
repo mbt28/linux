@@ -46,6 +46,9 @@ struct jadard {
 	struct mipi_dsi_device *dsi;
 	const struct jadard_panel_desc *desc;
 	enum drm_panel_orientation orientation;
+	/* physical size from the DT (width-mm, height-mm), 0 = the mode's */
+	u32 width_mm;
+	u32 height_mm;
 	struct regulator *vdd;
 	struct regulator *vccio;
 	struct gpio_desc *reset;
@@ -157,11 +160,16 @@ static int jadard_get_modes(struct drm_panel *panel,
 			    struct drm_connector *connector)
 {
 	struct jadard *jadard = panel_to_jadard(panel);
+	struct drm_display_mode mode = jadard->dsi->lanes == 2 ?
+		*jadard->desc->mode_2ln : *jadard->desc->mode_4ln;
 
-	if (jadard->dsi->lanes == 2)
-		return drm_connector_helper_get_modes_fixed(connector, jadard->desc->mode_2ln);
-	else
-		return drm_connector_helper_get_modes_fixed(connector, jadard->desc->mode_4ln);
+	/* The panel-common width-mm / height-mm win over the table's. */
+	if (jadard->width_mm && jadard->height_mm) {
+		mode.width_mm = jadard->width_mm;
+		mode.height_mm = jadard->height_mm;
+	}
+
+	return drm_connector_helper_get_modes_fixed(connector, &mode);
 }
 
 static enum drm_panel_orientation jadard_panel_get_orientation(struct drm_panel *panel)
@@ -3236,6 +3244,9 @@ static int jadard_dsi_probe(struct mipi_dsi_device *dsi)
 		return dev_err_probe(&dsi->dev, PTR_ERR(jadard->vccio),
 				"failed to get vccio regulator\n");
 
+	of_property_read_u32(dev->of_node, "width-mm", &jadard->width_mm);
+	of_property_read_u32(dev->of_node, "height-mm", &jadard->height_mm);
+
 	ret = drm_of_get_panel_orientation(dev->of_node, &jadard->orientation);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get orientation\n");
@@ -3494,8 +3505,9 @@ static const struct jadard_panel_desc f133b_he0801a068_desc = {
 		.vsync_end	= 1600 + 16 + 4,
 		.vtotal		= 1600 + 16 + 4 + 16,
 
-		.width_mm	= 94,
-		.height_mm	= 150,
+		/* active area 82.94 x 221.18 mm, 0.13824 mm pixels */
+		.width_mm	= 83,
+		.height_mm	= 221,
 		.type		= DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
 		.flags		= DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
 	},

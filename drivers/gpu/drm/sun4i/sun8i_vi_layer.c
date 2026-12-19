@@ -13,6 +13,7 @@
 #include <drm/drm_gem_dma_helper.h>
 #include <drm/drm_print.h>
 #include <drm/drm_probe_helper.h>
+#include <drm/drm_vblank.h>
 
 #include "sun4i_crtc.h"
 #include "sun8i_csc.h"
@@ -28,6 +29,76 @@ static void sun8i_vi_layer_disable(struct sun8i_layer *layer)
 		     SUN8I_MIXER_CHAN_VI_LAYER_ATTR(ch_base, layer->overlay), 0);
 }
 
+/*
+ * The D1/F133 VI layer shared by the cursor and the VI overlay draws a grey
+ * band, from the layer's top row to the bottom of the screen, for a frame:
+ *  - when its line pitch changes (or it goes on or off) in the frame its
+ *    blender pipe goes on or off, every time;
+ *  - when its size changes while its pipe is on, about once in 200 changes,
+ *    whatever the timing against the vblank.
+ * Its address, the pipe on or off alone and the blender window (smaller
+ * than the layer: a crop) can change any frame. So the cursor's layer
+ * always has the cursor image's full size and pitch: its address points at
+ * the first visible pixel and the blender window crops what is off screen.
+ * A plane that goes off only takes the pipe off and leaves the layer as it
+ * is. Once that has shown (cleanup_fb, after the vblank) and before the
+ * old buffer goes, the layer is parked: still on, the cursor's size and
+ * pitch, a blank buffer. The cursor then comes back unchanged.
+ */
+void sun8i_vi_layer_park(struct sun8i_layer *layer)
+{
+	struct sun8i_vi_park *park = layer->park;
+	u32 ch_base = sun8i_channel_base(layer);
+	u32 size = SUN8I_MIXER_SIZE(park->w, park->h);
+	u32 hw_fmt;
+
+	sun8i_mixer_drm_format_to_hw(DRM_FORMAT_XRGB8888, &hw_fmt);
+	sun8i_vi_scaler_enable(layer, false);
+	regmap_write(layer->regs,
+		     SUN8I_MIXER_CHAN_VI_LAYER_SIZE(ch_base, layer->overlay),
+		     size);
+	regmap_write(layer->regs, SUN8I_MIXER_CHAN_VI_OVL_SIZE(ch_base), size);
+	regmap_write(layer->regs,
+		     SUN8I_MIXER_CHAN_VI_LAYER_PITCH(ch_base, layer->overlay, 0),
+		     park->pitch);
+	regmap_write(layer->regs,
+		     SUN8I_MIXER_CHAN_VI_LAYER_TOP_LADDR(ch_base,
+							 layer->overlay, 0),
+		     lower_32_bits(park->addr));
+	regmap_write(layer->regs,
+		     SUN8I_MIXER_CHAN_VI_LAYER_ATTR(ch_base, layer->overlay),
+		     hw_fmt << SUN8I_MIXER_CHAN_VI_LAYER_ATTR_FBFMT_OFFSET |
+		     SUN8I_MIXER_CHAN_VI_LAYER_ATTR_RGB_MODE |
+		     SUN8I_MIXER_CHAN_VI_LAYER_ATTR_EN);
+}
+
+static bool sun8i_vi_plane_on(struct drm_plane *plane)
+{
+	return plane->state && plane->state->crtc && plane->state->visible;
+}
+
+static void sun8i_vi_layer_cleanup_fb(struct drm_plane *plane,
+				      struct drm_plane_state *old_state)
+{
+	struct sun8i_layer *layer = plane_to_sun8i_layer(plane);
+
+	/*
+	 * Not shown before (parked already), still (or again) showing, or
+	 * the sibling has the layer.
+	 */
+	if (!old_state->fb || !old_state->crtc || !old_state->visible ||
+	    sun8i_vi_plane_on(plane) ||
+	    sun8i_vi_plane_on(&layer->sibling->plane))
+		return;
+
+	sun8i_vi_layer_park(layer);
+	regmap_write(layer->regs, SUN8I_MIXER_GLOBAL_DBUFF,
+		     SUN8I_MIXER_GLOBAL_DBUFF_ENABLE);
+	/* off the old buffer before it can be freed (a stopped CRTC reads none) */
+	if (old_state->crtc->state->active)
+		drm_crtc_wait_one_vblank(old_state->crtc);
+}
+
 static void sun8i_vi_layer_update_attributes(struct sun8i_layer *layer,
 					     struct drm_plane *plane)
 {
@@ -37,7 +108,10 @@ static void sun8i_vi_layer_update_attributes(struct sun8i_layer *layer,
 
 	ch_base = sun8i_channel_base(layer);
 	fmt = state->fb->format;
-	sun8i_mixer_drm_format_to_hw(fmt->format, &hw_fmt);
+	/* the cursor's alpha is ignored: its clear pixels are colour keyed */
+	sun8i_mixer_drm_format_to_hw(plane->type == DRM_PLANE_TYPE_CURSOR ?
+				     DRM_FORMAT_XRGB8888 : fmt->format,
+				     &hw_fmt);
 
 	val = hw_fmt << SUN8I_MIXER_CHAN_VI_LAYER_ATTR_FBFMT_OFFSET;
 	if (!fmt->is_yuv)
@@ -225,6 +299,23 @@ static void sun8i_vi_layer_update_buffer(struct sun8i_layer *layer,
 	}
 }
 
+/* Is the other plane on this hardware layer on, in this commit or now? */
+static bool sun8i_vi_sibling_enabled(struct sun8i_layer *layer,
+				     struct drm_atomic_commit *state)
+{
+	struct drm_plane_state *sibling_state;
+
+	if (!layer->sibling)
+		return false;
+
+	sibling_state = drm_atomic_get_new_plane_state(state,
+						       &layer->sibling->plane);
+	if (!sibling_state)
+		sibling_state = layer->sibling->plane.state;
+
+	return sibling_state && sibling_state->crtc && sibling_state->fb;
+}
+
 static int sun8i_vi_layer_atomic_check(struct drm_plane *plane,
 				       struct drm_atomic_commit *state)
 {
@@ -254,9 +345,25 @@ static int sun8i_vi_layer_atomic_check(struct drm_plane *plane,
 	min_scale = DRM_PLANE_NO_SCALING;
 	max_scale = DRM_PLANE_NO_SCALING;
 
-	if (layer->cfg->scaler_mask & BIT(layer->channel)) {
+	if (layer->cfg->scaler_mask & BIT(layer->channel) &&
+	    plane->type != DRM_PLANE_TYPE_CURSOR) {
 		min_scale = SUN8I_VI_SCALER_SCALE_MIN;
 		max_scale = SUN8I_VI_SCALER_SCALE_MAX;
+	}
+
+	if (plane->type == DRM_PLANE_TYPE_CURSOR &&
+	    (new_plane_state->fb->width > SUN8I_VI_CURSOR_MAX ||
+	     new_plane_state->fb->height > SUN8I_VI_CURSOR_MAX ||
+	     new_plane_state->fb->pitches[0] > SUN8I_VI_CURSOR_MAX * 4)) {
+		DRM_DEBUG_DRIVER("Cursor larger than %ux%u\n",
+				 SUN8I_VI_CURSOR_MAX, SUN8I_VI_CURSOR_MAX);
+		return -EINVAL;
+	}
+
+	if (sun8i_vi_sibling_enabled(layer, state)) {
+		DRM_DEBUG_DRIVER("VI layer taken by plane %d\n",
+				 layer->sibling->plane.base.id);
+		return -EINVAL;
 	}
 
 	return drm_atomic_helper_check_plane_state(new_plane_state,
@@ -273,12 +380,38 @@ static void sun8i_vi_layer_atomic_update(struct drm_plane *plane,
 	struct sun8i_layer *layer = plane_to_sun8i_layer(plane);
 
 	if (!new_state->crtc || !new_state->visible) {
-		sun8i_vi_layer_disable(layer);
+		/* shared layer: its pipe goes off, cleanup_fb parks it */
+		if (!layer->sibling)
+			sun8i_vi_layer_disable(layer);
 		return;
+	}
+
+	if (plane->type == DRM_PLANE_TYPE_CURSOR) {
+		layer->park->w = new_state->fb->width;
+		layer->park->h = new_state->fb->height;
+		layer->park->pitch = new_state->fb->pitches[0];
 	}
 
 	sun8i_vi_layer_update_attributes(layer, plane);
 	sun8i_vi_layer_update_coord(layer, plane);
+	if (plane->type == DRM_PLANE_TYPE_CURSOR) {
+		/*
+		 * The full image, not its visible part (see above). Clipped at
+		 * the left or top, the layer reads up to an image width or
+		 * height past the visible part, past the image's last row at
+		 * most: the blender window crops it.
+		 */
+		u32 size = SUN8I_MIXER_SIZE(new_state->fb->width,
+					    new_state->fb->height);
+		u32 ch_base = sun8i_channel_base(layer);
+
+		regmap_write(layer->regs,
+			     SUN8I_MIXER_CHAN_VI_LAYER_SIZE(ch_base,
+							    layer->overlay),
+			     size);
+		regmap_write(layer->regs, SUN8I_MIXER_CHAN_VI_OVL_SIZE(ch_base),
+			     size);
+	}
 	sun8i_csc_config(layer, new_state);
 	sun8i_vi_layer_update_buffer(layer, plane);
 }
@@ -288,6 +421,30 @@ static const struct drm_plane_helper_funcs sun8i_vi_layer_helper_funcs = {
 	.atomic_update	= sun8i_vi_layer_atomic_update,
 };
 
+/* the cursor and the VI overlay sharing one layer */
+static const struct drm_plane_helper_funcs sun8i_vi_shared_helper_funcs = {
+	.prepare_fb	= drm_gem_plane_helper_prepare_fb,
+	.cleanup_fb	= sun8i_vi_layer_cleanup_fb,
+	.atomic_check	= sun8i_vi_layer_atomic_check,
+	.atomic_update	= sun8i_vi_layer_atomic_update,
+};
+
+void sun8i_vi_layer_share(struct sun8i_layer *overlay,
+			  struct sun8i_layer *cursor,
+			  struct sun8i_vi_park *park)
+{
+	park->w = SUN8I_VI_CURSOR_MAX;
+	park->h = SUN8I_VI_CURSOR_MAX;
+	park->pitch = SUN8I_VI_CURSOR_MAX * 4;
+	overlay->park = park;
+	cursor->park = park;
+	overlay->sibling = cursor;
+	cursor->sibling = overlay;
+	drm_plane_helper_add(&overlay->plane, &sun8i_vi_shared_helper_funcs);
+	drm_plane_helper_add(&cursor->plane, &sun8i_vi_shared_helper_funcs);
+	sun8i_vi_layer_park(overlay);
+}
+
 static const struct drm_plane_funcs sun8i_vi_layer_funcs = {
 	.atomic_destroy_state	= drm_atomic_helper_plane_destroy_state,
 	.atomic_duplicate_state	= drm_atomic_helper_plane_duplicate_state,
@@ -295,6 +452,11 @@ static const struct drm_plane_funcs sun8i_vi_layer_funcs = {
 	.disable_plane		= drm_atomic_helper_disable_plane,
 	.reset			= drm_atomic_helper_plane_reset,
 	.update_plane		= drm_atomic_helper_update_plane,
+};
+
+static const u32 sun8i_vi_cursor_formats[] = {
+	DRM_FORMAT_ARGB8888,
+	DRM_FORMAT_XRGB8888,
 };
 
 /*
@@ -409,7 +571,10 @@ struct sun8i_layer *sun8i_vi_layer_init_one(struct drm_device *drm,
 	layer->regs = regs;
 	layer->cfg = cfg;
 
-	if (layer->cfg->de_type >= SUN8I_MIXER_DE3) {
+	if (type == DRM_PLANE_TYPE_CURSOR) {
+		formats = sun8i_vi_cursor_formats;
+		format_count = ARRAY_SIZE(sun8i_vi_cursor_formats);
+	} else if (layer->cfg->de_type >= SUN8I_MIXER_DE3) {
 		formats = sun8i_vi_layer_de3_formats;
 		format_count = ARRAY_SIZE(sun8i_vi_layer_de3_formats);
 	} else {
@@ -426,6 +591,33 @@ struct sun8i_layer *sun8i_vi_layer_init_one(struct drm_device *drm,
 	if (ret) {
 		dev_err(drm->dev, "Couldn't initialize layer\n");
 		return ERR_PTR(ret);
+	}
+
+	if (type == DRM_PLANE_TYPE_CURSOR) {
+		struct drm_property *prop;
+
+		/*
+		 * Tell user space how this cursor draws: pixels of this RGB
+		 * value are clear, every other pixel is opaque (alpha is
+		 * ignored), and the plane shares its hardware layer with the
+		 * VI overlay plane.
+		 */
+		prop = drm_property_create_range(drm, DRM_MODE_PROP_IMMUTABLE,
+						 "TRANSPARENT_RGB", 0, 0xffffff);
+		if (!prop)
+			return ERR_PTR(-ENOMEM);
+		drm_object_attach_property(&layer->plane.base, prop, 0);
+
+		/* above every other plane, so the blender keys it */
+		ret = drm_plane_create_zpos_immutable_property(&layer->plane,
+							       plane_cnt);
+		if (ret) {
+			dev_err(drm->dev, "Couldn't add zpos property\n");
+			return ERR_PTR(ret);
+		}
+		drm_plane_helper_add(&layer->plane,
+				     &sun8i_vi_layer_helper_funcs);
+		return layer;
 	}
 
 	if (layer->cfg->de2_fcc_alpha || layer->cfg->de_type >= SUN8I_MIXER_DE3) {

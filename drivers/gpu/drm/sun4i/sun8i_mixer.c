@@ -260,7 +260,7 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 	struct regmap *bld_regs = sun8i_blender_regmap(mixer);
 	struct drm_plane_state *plane_state;
 	struct drm_plane *plane;
-	u32 route = 0, pipe_en = 0;
+	u32 route = 0, pipe_en = 0, ck_ctl = 0;
 
 	DRM_DEBUG_DRIVER("Committing changes\n");
 
@@ -290,6 +290,15 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 		if (!enable)
 			continue;
 
+		/*
+		 * The VI cursor ignores pixel alpha: key its RGB 0,0,0 pixels
+		 * against the pipe below (it is always on top; with the VI
+		 * overlay off, that is pipe 1 over the primary in pipe 0).
+		 */
+		if (plane->type == DRM_PLANE_TYPE_CURSOR &&
+		    layer->type == SUN8I_LAYER_TYPE_VI && zpos == 1)
+			ck_ctl = SUN8I_MIXER_BLEND_CK_CTL_KEY0;
+
 		/* Route layer to pipe based on zpos */
 		route |= layer->index << SUN8I_MIXER_BLEND_ROUTE_PIPE_SHIFT(zpos);
 		pipe_en |= SUN8I_MIXER_BLEND_PIPE_CTL_EN(zpos);
@@ -300,6 +309,22 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 		regmap_write(bld_regs,
 			     SUN8I_MIXER_BLEND_ATTR_INSIZE(bld_base, zpos),
 			     SUN8I_MIXER_SIZE(w, h));
+	}
+
+	if (mixer->cfg->vi_cursor) {
+		if (ck_ctl) {
+			regmap_write(bld_regs,
+				     SUN8I_MIXER_BLEND_CK_CFG(bld_base),
+				     SUN8I_MIXER_BLEND_CK_CFG_KEY0_RGB);
+			regmap_write(bld_regs,
+				     SUN8I_MIXER_BLEND_CK_MAX(bld_base, 0),
+				     0xffffff);
+			regmap_write(bld_regs,
+				     SUN8I_MIXER_BLEND_CK_MIN(bld_base, 0),
+				     0x010101);
+		}
+		regmap_write(bld_regs, SUN8I_MIXER_BLEND_CK_CTL(bld_base),
+			     ck_ctl);
 	}
 
 	regmap_write(bld_regs, SUN8I_MIXER_BLEND_ROUTE(bld_base), route);
@@ -321,7 +346,8 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 	unsigned int phy_index;
 	int i;
 
-	planes = devm_kcalloc(drm->dev, plane_cnt + 1, sizeof(*planes), GFP_KERNEL);
+	/* the planes, the VI cursor, a NULL */
+	planes = devm_kcalloc(drm->dev, plane_cnt + 2, sizeof(*planes), GFP_KERNEL);
 	if (!planes)
 		return ERR_PTR(-ENOMEM);
 
@@ -372,6 +398,33 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 		}
 
 		planes[index] = &layer->plane;
+	}
+
+	if (mixer->cfg->vi_cursor && mixer->cfg->vi_num) {
+		struct sun8i_layer *overlay = plane_to_sun8i_layer(planes[0]);
+		struct sun8i_vi_park *park;
+		struct sun8i_layer *cursor;
+
+		cursor = sun8i_vi_layer_init_one(drm, DRM_PLANE_TYPE_CURSOR,
+						 mixer->engine.regs,
+						 overlay->index,
+						 overlay->channel, plane_cnt,
+						 &mixer->cfg->lay_cfg);
+		if (IS_ERR(cursor)) {
+			dev_err(drm->dev, "Couldn't initialize cursor plane\n");
+			return ERR_CAST(cursor);
+		}
+
+		park = devm_kzalloc(drm->dev, sizeof(*park), GFP_KERNEL);
+		if (!park)
+			return ERR_PTR(-ENOMEM);
+		/* zeroed: what the parked layer shows (its pipe is off) */
+		if (!dmam_alloc_coherent(drm->dev, SUN8I_VI_CURSOR_MAX *
+					 SUN8I_VI_CURSOR_MAX * 4, &park->addr,
+					 GFP_KERNEL))
+			return ERR_PTR(-ENOMEM);
+		sun8i_vi_layer_share(overlay, cursor, park);
+		planes[plane_cnt] = &cursor->plane;
 	}
 
 	return planes;
@@ -806,6 +859,7 @@ static const struct sun8i_mixer_cfg sun20i_d1_mixer0_cfg = {
 	.mod_rate	= 297000000,
 	.ui_num		= 1,
 	.vi_num		= 1,
+	.vi_cursor	= true,
 };
 
 static const struct sun8i_mixer_cfg sun20i_d1_mixer1_cfg = {

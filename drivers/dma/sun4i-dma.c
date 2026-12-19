@@ -198,6 +198,8 @@ struct sun4i_dma_vchan {
 	struct sun4i_dma_contract	*contract;
 	u8				endpoint;
 	int				is_dedicated;
+	/* direction of the last prepared transfer, for pchan preference */
+	enum dma_transfer_direction	dir;
 };
 
 struct sun4i_dma_promise {
@@ -320,11 +322,29 @@ static struct sun4i_dma_pchan *find_and_use_pchan(struct sun4i_dma_dev *priv,
 	}
 
 	spin_lock_irqsave(&priv->lock, flags);
-	for_each_clear_bit_from(i, priv->pchans_used, max) {
-		pchan = &pchans[i];
-		pchan->vchan = vchan;
-		set_bit(i, priv->pchans_used);
-		break;
+	if (!vchan->is_dedicated && vchan->dir == DMA_DEV_TO_MEM) {
+		/*
+		 * NDMA arbitrates by channel index (0 wins). Hand
+		 * device-to-memory transfers the highest free channel so
+		 * that a memory-to-device stream (e.g. the audio DAC, which
+		 * goes silent if its FIFO runs dry) keeps the better one in
+		 * full duplex regardless of which side was started first.
+		 */
+		for (i = max - 1; i >= 0; i--) {
+			if (test_bit(i, priv->pchans_used))
+				continue;
+			pchan = &pchans[i];
+			pchan->vchan = vchan;
+			set_bit(i, priv->pchans_used);
+			break;
+		}
+	} else {
+		for_each_clear_bit_from(i, priv->pchans_used, max) {
+			pchan = &pchans[i];
+			pchan->vchan = vchan;
+			set_bit(i, priv->pchans_used);
+			break;
+		}
 	}
 	spin_unlock_irqrestore(&priv->lock, flags);
 
@@ -785,6 +805,8 @@ sun4i_dma_prep_dma_cyclic(struct dma_chan *chan, dma_addr_t buf, size_t len,
 	int nr_periods, offset, plength, i;
 	u8 ram_type, io_mode, linear_mode;
 
+	vchan->dir = dir;
+
 	if (!is_slave_direction(dir)) {
 		dev_err(dmaengine_chan_dev(chan), "Invalid DMA direction\n");
 		return NULL;
@@ -909,6 +931,8 @@ sun4i_dma_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 
 	if (!sgl)
 		return NULL;
+
+	vchan->dir = dir;
 
 	if (!is_slave_direction(dir)) {
 		dev_err(dmaengine_chan_dev(chan), "Invalid DMA direction\n");

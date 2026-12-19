@@ -16,7 +16,7 @@ the stable tree when a product branch moves to a new point release:
 git fetch https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git tag v7.3.7
 ```
 
-**Product branches** (`f133b`, later `f1c200s` and `t113`) are what the
+**Product branches** (`f133b`, `f1c200s`, later `t113`) are what the
 board images build.
 - Each commit is one change with a full commit message: what was wrong,
   how it was found, and how it was tested.
@@ -34,7 +34,8 @@ board images build.
 product-only patches are ported onto it one by one (see
 [patches.md](patches.md)). When it passes the full board test (CarPlay,
 Android Auto, camera, sound, Bluetooth, Wi-Fi), it becomes the product
-branch `f1c200s`.
+branch `f1c200s`. That happened on 2026-12-19: `f1c200s` is
+`f1c200s-7.4` plus four product commits.
 
 **Upstream branches** (`upstream/NN-topic`) hold patch series for
 mainline, exactly as they are mailed.

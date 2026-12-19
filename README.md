@@ -6,7 +6,7 @@ mainline from them.
 
 | Board | SoC | Branch | Base |
 |---|---|---|---|
-| Lctech Pi F1C200s with an 800x480 panel | F1C200s (ARM926, suniv) | `f1c200s-7.4` (work branch) | v7.4-rc7 |
+| Lctech Pi F1C200s with an 800x480 panel | F1C200s (ARM926, suniv) | `f1c200s` | v7.4-rc7 |
 | F133-B car head unit | F133-B / D1s (RISC-V C906, sun20i) | `f133b` | v7.3.6 |
 | Alientek ATK-DLT113IS | T113-i (Cortex-A7, sun8i R528) | not yet (`t113-7.4` planned) | |
 
@@ -25,7 +25,8 @@ branches below.
 | `docs` | This documentation; the default branch | Documentation only, no kernel code |
 | `master` | Mainline Linux, untouched | Updated only from torvalds/linux ("Sync fork") |
 | `f133b` | v7.3.6 plus the F133-B patches, as the image builds them | Product branch; tagged before each rebase |
-| `f1c200s-7.4` | The 22 upstream series stacked on v7.4-rc7: the start of the next F1C200s kernel | Work branch; becomes the product branch `f1c200s` once it passes the board test |
+| `f1c200s` | `f1c200s-7.4` plus the F1C200s product commits (board device tree, codec FIFO margin, DMA channel order, zram out of CMA) | Product branch; board-tested with LEHU 2026-12-19 |
+| `f1c200s-7.4` | The 22 upstream series stacked on v7.4-rc7 | Work branch; the base of `f1c200s` |
 | `upstream/01-…` to `upstream/22-…` | One branch per patch series for mainline, on v7.4-rc6 | The commits as mailed |
 
 Stable bases (v7.3.6) come from the stable tree (git.kernel.org
@@ -46,7 +47,7 @@ stable/linux.git); their tags are pushed here too.
 ## Quick start (F1C200s)
 
 ```sh
-git clone -b f1c200s-7.4 https://github.com/mbt28/linux.git
+git clone -b f1c200s https://github.com/mbt28/linux.git
 cd linux
 make O=../build-f1c ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- sunxi_defconfig
 # add the product options (see docs/building.md), then:

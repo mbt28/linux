@@ -3,11 +3,13 @@
 - **SoC:** Allwinner F1C200s (suniv): ARM926EJ-S, 64 MiB in-package DDR1.
 - **Panel:** 5.0" 800x480 EastRising ER-TFT050-6, 16-bit RGB565, GT911
   touch.
-- **Device tree:** in tree, `arch/arm/boot/dts/allwinner/suniv-f1c200s-lctech-pi.dts`,
-  plus the board patches.
-- **Branch:** `f1c200s-7.4`, the next kernel. The images in use today
-  run 6.18 from the OS repo's patch folders, which are not in this repo.
-  [patches.md](../patches.md) says what happens to each of those patches.
+- **Device tree:** in tree. `suniv-f1c200s-lctech-pi.dts` is the bare
+  board (upstream); `suniv-f1c200s-lctech-pi-lehu.dts` on `f1c200s` is the
+  head unit.
+- **Branch:** `f1c200s` (7.4), board-tested with LEHU on 2026-12-19. The
+  images in use today still run 6.18 from the OS repo's patch folders,
+  which are not in this repo. [patches.md](../patches.md) says what
+  happens to each of those patches.
 
 ## Hardware blocks and their drivers
 

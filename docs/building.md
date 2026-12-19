@@ -31,11 +31,12 @@ export M4=<buildroot output>/host/bin/m4
 ## Configuration
 
 Each board starts from a mainline defconfig. The product options come
-from fragments kept with the OS image build (mbt28/f1c200s-linux):
+from fragments kept with the OS image build (the LEHU-OS repo; until it
+takes over, mbt28/f1c200s-linux):
 
 | Board | Branch | Defconfig | Fragments (OS repo) | Device tree |
 |---|---|---|---|---|
-| F1C200s | `f1c200s-7.4` | `sunxi_defconfig` | `board/lctech/pi-f1c200s/linux.fragment`, `linux-sdcard.fragment` | in tree: `allwinner/suniv-f1c200s-lctech-pi` |
+| F1C200s | `f1c200s` | `sunxi_defconfig` | `board/lctech/pi-f1c200s/linux.fragment`, `linux-sdcard.fragment` | in tree: `allwinner/suniv-f1c200s-lctech-pi-lehu` |
 | F133-B | `f133b` | `defconfig` | `board/f133b/linux.fragment` | OS repo: `board/f133b/dts/sun20i-f133b-headunit.dts` |
 | DLT113IS | not yet | `sunxi_defconfig` | `board/alientek/dlt113is/linux.fragment` | OS repo: `board/alientek/dlt113is/dts/*.dts` |
 
@@ -54,14 +55,19 @@ After `olddefconfig`, check that every option in the fragments made it
 into `$B/.config`. Kconfig silently drops an option whose dependencies
 are not met, and options are renamed between kernel versions.
 
-## Lctech Pi F1C200s (`f1c200s-7.4`)
+## Lctech Pi F1C200s (`f1c200s`)
 
 ```sh
 B=../build-f1c A=arm X=arm-linux-gnueabi-
 make O=$B ARCH=$A CROSS_COMPILE=$X -j4 zImage dtbs modules
 # $B/arch/arm/boot/zImage
-# $B/arch/arm/boot/dts/allwinner/suniv-f1c200s-lctech-pi.dtb
+# $B/arch/arm/boot/dts/allwinner/suniv-f1c200s-lctech-pi-lehu.dtb
 ```
+
+`suniv-f1c200s-lctech-pi-lehu.dts` is the head unit: the upstream board
+file plus the panel, touch, the ESP32 radios, USB host, the camera input
+and the CPU speeds. The plain `suniv-f1c200s-lctech-pi.dtb` is the bare
+board, as upstream has it.
 
 - **Image size:** the boot partition is 8 MiB. Keep an eye on the zImage
   size; the product configuration drops unused subsystems (the

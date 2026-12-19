@@ -35,6 +35,7 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/workqueue.h>
 
 /* register offset definitions */
 #define SDXC_REG_GCTRL	(0x00) /* SMC Global Control Register */
@@ -294,6 +295,10 @@ struct sunxi_mmc_host {
 	struct mmc_request *mrq;
 	struct mmc_request *manual_stop_mrq;
 	int		ferror;
+
+	/* software timeout for a request the controller never finishes */
+	struct delayed_work timeout_work;
+	unsigned long	timeout_at;
 
 	/* vqmmc */
 	bool		vqmmc_enabled;
@@ -1098,7 +1103,59 @@ static void sunxi_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	mmc_writel(host, REG_CARG, cmd->arg);
 	mmc_writel(host, REG_CMDR, cmd_val);
 
+	/*
+	 * The controller ends a request only by interrupt; if that never
+	 * comes (seen on the D1 with SDIO reads: the internal DMA's receive
+	 * interrupt went missing while the video engine loaded the memory
+	 * bus), the request would wait forever with the host claimed. SDIO
+	 * transfers get 1 s, everything else (SD card writes can be slow)
+	 * 10 s.
+	 */
+	host->timeout_at = jiffies + ((cmd->opcode == SD_IO_RW_DIRECT ||
+				       cmd->opcode == SD_IO_RW_EXTENDED) ?
+				      HZ : 10 * HZ);
+	mod_delayed_work(system_wq, &host->timeout_work,
+			 host->timeout_at - jiffies);
+
 	spin_unlock_irqrestore(&host->lock, iflags);
+}
+
+static void sunxi_mmc_timeout_work(struct work_struct *work)
+{
+	struct sunxi_mmc_host *host = container_of(to_delayed_work(work),
+						   struct sunxi_mmc_host,
+						   timeout_work);
+	struct mmc_request *mrq;
+	unsigned long iflags;
+	irqreturn_t ret;
+
+	spin_lock_irqsave(&host->lock, iflags);
+	mrq = host->mrq;
+	if (!mrq) {
+		spin_unlock_irqrestore(&host->lock, iflags);
+		return;
+	}
+	if (time_before(jiffies, host->timeout_at)) {
+		/* a later request re-armed it */
+		mod_delayed_work(system_wq, &host->timeout_work,
+				 host->timeout_at - jiffies);
+		spin_unlock_irqrestore(&host->lock, iflags);
+		return;
+	}
+
+	dev_err(mmc_dev(host->mmc),
+		"cmd %d: no interrupt, int_sum %08x idst %08x wait_dma %d; ending it with a timeout\n",
+		mrq->cmd->opcode, host->int_sum, mmc_readl(host, REG_IDST),
+		host->wait_dma);
+	/* the driver's own error path, as for a data timeout */
+	host->int_sum |= SDXC_DATA_TIMEOUT;
+	ret = sunxi_mmc_finalize_request(host);
+	spin_unlock_irqrestore(&host->lock, iflags);
+
+	if (ret == IRQ_HANDLED)
+		mmc_request_done(host->mmc, mrq);
+	else
+		sunxi_mmc_handle_manual_stop(host->irq, host);
 }
 
 static int sunxi_mmc_card_busy(struct mmc_host *mmc)
@@ -1378,6 +1435,7 @@ static int sunxi_mmc_probe(struct platform_device *pdev)
 	host->dev = &pdev->dev;
 	host->mmc = mmc;
 	spin_lock_init(&host->lock);
+	INIT_DELAYED_WORK(&host->timeout_work, sunxi_mmc_timeout_work);
 
 	ret = sunxi_mmc_resource_request(host, pdev);
 	if (ret)
@@ -1486,6 +1544,7 @@ static void sunxi_mmc_remove(struct platform_device *pdev)
 	struct sunxi_mmc_host *host = mmc_priv(mmc);
 
 	mmc_remove_host(mmc);
+	cancel_delayed_work_sync(&host->timeout_work);
 	pm_runtime_disable(&pdev->dev);
 	if (!pm_runtime_status_suspended(&pdev->dev)) {
 		disable_irq(host->irq);

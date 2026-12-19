@@ -143,6 +143,15 @@ struct cedrus_ctx {
 
 	struct v4l2_pix_format		src_fmt;
 	struct v4l2_pix_format		dst_fmt;
+	/*
+	 * Rotated output (V4L2_CID_ROTATE, H.264 only): the VE writes the
+	 * decoded picture, which later frames reference, to ref_fmt behind the
+	 * rotated copy in each CAPTURE buffer; dst_fmt describes the rotated
+	 * copy at the start. rotation is 0 when off or not supported.
+	 */
+	struct v4l2_pix_format		ref_fmt;
+	unsigned int			rotation;
+	unsigned int			rotation_req;
 	struct cedrus_dec_ops		*current_codec;
 	unsigned int			bit_depth;
 
@@ -334,11 +343,45 @@ static inline dma_addr_t cedrus_buf_addr(struct vb2_buffer *buf,
 	       pix_fmt->height * plane : 0);
 }
 
+/* Size of an NV12 picture in the format's layout. */
+static inline unsigned int cedrus_nv12_size(const struct v4l2_pix_format *fmt)
+{
+	return fmt->bytesperline * fmt->height * 3 / 2;
+}
+
+/*
+ * Where the VE writes the decoded picture, the one later frames reference:
+ * the CAPTURE buffer itself, or with rotation the unrotated copy kept
+ * behind the rotated picture.
+ */
 static inline dma_addr_t cedrus_dst_buf_addr(struct cedrus_ctx *ctx,
 					     struct vb2_buffer *buf,
 					     unsigned int plane)
 {
-	return buf ? cedrus_buf_addr(buf, &ctx->dst_fmt, plane) : 0;
+	if (!buf)
+		return 0;
+
+	if (ctx->rotation)
+		return cedrus_buf_addr(buf, NULL, 0) +
+		       cedrus_nv12_size(&ctx->dst_fmt) +
+		       (dma_addr_t)ctx->ref_fmt.bytesperline *
+		       ctx->ref_fmt.height * plane;
+
+	return cedrus_buf_addr(buf, &ctx->dst_fmt, plane);
+}
+
+/* The rotated copy: the picture user space gets. */
+static inline dma_addr_t cedrus_rot_buf_addr(struct cedrus_ctx *ctx,
+					     struct vb2_buffer *buf,
+					     unsigned int plane)
+{
+	return cedrus_buf_addr(buf, &ctx->dst_fmt, plane);
+}
+
+/* SDRT rotation field: 1 = 90, 2 = 180, 3 = 270 degrees clockwise. */
+static inline u32 cedrus_sdrt_angle(unsigned int rotation)
+{
+	return rotation / 90;
 }
 
 static inline void cedrus_write_ref_buf_addr(struct cedrus_ctx *ctx,

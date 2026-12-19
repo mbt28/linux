@@ -20,6 +20,8 @@ void cedrus_engine_reset_on_change(struct cedrus_ctx *ctx);
 int cedrus_engine_enable(struct cedrus_ctx *ctx);
 void cedrus_engine_disable(struct cedrus_dev *dev);
 
+void cedrus_rot_format_set(struct cedrus_dev *dev,
+			   struct v4l2_pix_format *fmt);
 void cedrus_dst_format_set(struct cedrus_dev *dev,
 			   struct v4l2_pix_format *fmt);
 

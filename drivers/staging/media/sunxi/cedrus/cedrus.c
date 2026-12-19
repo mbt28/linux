@@ -82,9 +82,36 @@ static int cedrus_try_ctrl(struct v4l2_ctrl *ctrl)
 	return 0;
 }
 
+static int cedrus_s_ctrl(struct v4l2_ctrl *ctrl)
+{
+	struct cedrus_ctx *ctx = container_of(ctrl->handler, struct cedrus_ctx, hdl);
+	struct vb2_queue *vq;
+
+	if (ctrl->id != V4L2_CID_ROTATE || ctx->rotation_req == ctrl->val)
+		return 0;
+
+	/* The CAPTURE layout depends on it. */
+	vq = v4l2_m2m_get_vq(ctx->fh.m2m_ctx, V4L2_BUF_TYPE_VIDEO_CAPTURE);
+	if (vb2_is_busy(vq))
+		return -EBUSY;
+
+	ctx->rotation_req = ctrl->val;
+	cedrus_update_cap_format(ctx);
+	return 0;
+}
+
 static const struct v4l2_ctrl_ops cedrus_ctrl_ops = {
 	.try_ctrl = cedrus_try_ctrl,
+	.s_ctrl = cedrus_s_ctrl,
 };
+
+/*
+ * Default for V4L2_CID_ROTATE, for players that cannot set it (a display
+ * mounted rotated): sunxi_cedrus.rotation=90 on the kernel command line.
+ */
+static unsigned int cedrus_default_rotation;
+module_param_named(rotation, cedrus_default_rotation, uint, 0644);
+MODULE_PARM_DESC(rotation, "Default rotation of decoded H.264 frames, degrees clockwise (0, 90, 180, 270)");
 
 static const struct cedrus_control cedrus_controls[] = {
 	{
@@ -335,6 +362,17 @@ static int cedrus_init_ctrls(struct cedrus_dev *dev, struct cedrus_ctx *ctx)
 		}
 
 		ctx->ctrls[j++] = ctrl;
+	}
+
+	if (cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED))
+		v4l2_ctrl_new_std(hdl, &cedrus_ctrl_ops, V4L2_CID_ROTATE,
+				  0, 270, 90,
+				  cedrus_default_rotation % 360 / 90 * 90);
+	if (hdl->error) {
+		v4l2_ctrl_handler_free(hdl);
+		kfree(ctx->ctrls);
+		ctx->ctrls = NULL;
+		return hdl->error;
 	}
 
 	ctx->fh.ctrl_handler = hdl;

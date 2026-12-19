@@ -80,8 +80,8 @@ static void cedrus_fill_ref_pic(struct cedrus_ctx *ctx,
 	pic->bottom_field_order_cnt = cpu_to_le32(bottom_field_order_cnt);
 	pic->frame_info = cpu_to_le32(buf->codec.h264.pic_type << 8);
 
-	pic->luma_ptr = cpu_to_le32(cedrus_buf_addr(vbuf, &ctx->dst_fmt, 0));
-	pic->chroma_ptr = cpu_to_le32(cedrus_buf_addr(vbuf, &ctx->dst_fmt, 1));
+	pic->luma_ptr = cpu_to_le32(cedrus_dst_buf_addr(ctx, vbuf, 0));
+	pic->chroma_ptr = cpu_to_le32(cedrus_dst_buf_addr(ctx, vbuf, 1));
 	pic->mv_col_top_ptr = cpu_to_le32(cedrus_h264_mv_col_buf_addr(buf, 0));
 	pic->mv_col_bot_ptr = cpu_to_le32(cedrus_h264_mv_col_buf_addr(buf, 1));
 }
@@ -521,7 +521,8 @@ static int cedrus_set_params(struct cedrus_ctx *ctx,
 	cedrus_write(dev, VE_H264_CTRL,
 		     VE_H264_CTRL_SLICE_DECODE_INT |
 		     VE_H264_CTRL_DECODE_ERR_INT |
-		     VE_H264_CTRL_VLD_DATA_REQ_INT);
+		     VE_H264_CTRL_VLD_DATA_REQ_INT |
+		     (ctx->rotation ? VE_H264_CTRL_ROTATE_SCALE_OUT_EN : 0));
 
 	return 0;
 }
@@ -566,7 +567,18 @@ static int cedrus_h264_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 
 	cedrus_engine_enable(ctx);
 
-	cedrus_write(dev, VE_H264_SDROT_CTRL, 0);
+	if (ctx->rotation) {
+		struct vb2_buffer *dst = &run->dst->vb2_buf;
+
+		cedrus_write(dev, VE_H264_SDROT_LUMA,
+			     cedrus_rot_buf_addr(ctx, dst, 0));
+		cedrus_write(dev, VE_H264_SDROT_CHROMA,
+			     cedrus_rot_buf_addr(ctx, dst, 1));
+		cedrus_write(dev, VE_H264_SDROT_CTRL,
+			     VE_H264_SDROT_CTRL_ANGLE(cedrus_sdrt_angle(ctx->rotation)));
+	} else {
+		cedrus_write(dev, VE_H264_SDROT_CTRL, 0);
+	}
 	cedrus_write(dev, VE_H264_EXTRA_BUFFER1,
 		     ctx->codec.h264.pic_info_buf_dma);
 	cedrus_write(dev, VE_H264_EXTRA_BUFFER2,

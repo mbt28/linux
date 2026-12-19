@@ -103,6 +103,16 @@ void cedrus_engine_disable(struct cedrus_dev *dev)
 	cedrus_write(dev, VE_MODE, VE_MODE_DISABLED);
 }
 
+/* The rotated copy: linear NV12 through the secondary output. */
+void cedrus_rot_format_set(struct cedrus_dev *dev,
+			   struct v4l2_pix_format *fmt)
+{
+	cedrus_write(dev, VE_CHROMA_BUF_LEN, VE_SECONDARY_OUT_FMT_EXT);
+	cedrus_write(dev, VE_PRIMARY_OUT_FMT,
+		     cedrus_read(dev, VE_PRIMARY_OUT_FMT) |
+		     VE_SECONDARY_OUT_FMT_EXT_NV12);
+}
+
 void cedrus_dst_format_set(struct cedrus_dev *dev,
 			   struct v4l2_pix_format *fmt)
 {

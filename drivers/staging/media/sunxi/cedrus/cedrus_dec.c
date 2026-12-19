@@ -106,7 +106,12 @@ void cedrus_device_run(void *priv)
 
 	v4l2_m2m_buf_copy_metadata(run.src, run.dst);
 
-	cedrus_dst_format_set(dev, &ctx->dst_fmt);
+	if (ctx->rotation) {
+		cedrus_dst_format_set(dev, &ctx->ref_fmt);
+		cedrus_rot_format_set(dev, &ctx->dst_fmt);
+	} else {
+		cedrus_dst_format_set(dev, &ctx->dst_fmt);
+	}
 
 	error = ctx->current_codec->setup(ctx, &run);
 	if (error)

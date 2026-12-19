@@ -228,6 +228,19 @@ struct sun8i_mixer_cfg {
 	 * as one and are not scaled while both show.
 	 */
 	bool			ui_pair;
+	/*
+	 * The mixer applies register writes at once, mid-frame, whatever
+	 * the double-buffer bit says (D1): queue a commit's writes and
+	 * apply them in the vblank interrupt.
+	 */
+	bool			live_regs;
+};
+
+#define SUN8I_MIXER_WQ_LEN	1024
+
+struct sun8i_mixer_wq_entry {
+	u32	reg;
+	u32	val;
 };
 
 struct sun8i_mixer {
@@ -242,6 +255,15 @@ struct sun8i_mixer {
 
 	struct regmap			*top_regs;
 	struct regmap			*disp_regs;
+
+	/* live_regs: the registers and the write queue (see the cfg) */
+	void __iomem			*base;
+	spinlock_t			wq_lock;
+	struct task_struct		*wq_owner;	/* committing */
+	bool				wq_ready;	/* for the vblank */
+	bool				wq_full_warned;
+	unsigned int			wq_len;
+	struct sun8i_mixer_wq_entry	*wq;
 };
 
 enum {

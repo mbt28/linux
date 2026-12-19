@@ -916,6 +916,18 @@ static void sun8i_vi_scaler_set_coeff(struct regmap *map, u32 base,
 			     cy[offset + i]);
 }
 
+/* the scaler is on, with its coefficients loaded (as enable() leaves it) */
+bool sun8i_vi_scaler_is_on(struct sun8i_layer *layer)
+{
+	u32 val = 0;
+
+	regmap_read(layer->regs,
+		    SUN8I_SCALER_VSU_CTRL(sun8i_vi_scaler_base(layer)), &val);
+
+	return val == (SUN8I_SCALER_VSU_CTRL_EN |
+		       SUN8I_SCALER_VSU_CTRL_COEFF_RDY);
+}
+
 void sun8i_vi_scaler_enable(struct sun8i_layer *layer, bool enable)
 {
 	u32 val, base;

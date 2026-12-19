@@ -134,6 +134,24 @@ static void sun8i_vi_layer_update_attributes(struct sun8i_layer *layer,
 	}
 }
 
+/* true if the scaler runs with exactly this setup; else remember it */
+static bool sun8i_vi_scaler_unchanged(struct sun8i_layer *layer,
+				      u32 src_w, u32 src_h, u32 dst_w,
+				      u32 dst_h, u32 hscale, u32 vscale,
+				      u32 hphase, u32 vphase, u32 fourcc)
+{
+	u32 key[10] = { src_w, src_h, dst_w, dst_h, hscale, vscale,
+			hphase, vphase, fourcc, 1 };
+
+	if (layer->vsu_valid && !memcmp(key, layer->vsu_key, sizeof(key)) &&
+	    sun8i_vi_scaler_is_on(layer))
+		return true;
+
+	memcpy(layer->vsu_key, key, sizeof(key));
+	layer->vsu_valid = true;
+	return false;
+}
+
 static void sun8i_vi_layer_update_coord(struct sun8i_layer *layer,
 					struct drm_plane *plane)
 {
@@ -239,11 +257,23 @@ static void sun8i_vi_layer_update_coord(struct sun8i_layer *layer,
 		hscale = (src_w << 16) / dst_w;
 		vscale = (src_h << 16) / dst_h;
 
-		sun8i_vi_scaler_setup(layer, src_w, src_h, dst_w, dst_h,
-				      hscale, vscale, hphase, vphase, format);
-		sun8i_vi_scaler_enable(layer, true);
+		/*
+		 * Rewriting an unchanged setup on every video frame (its
+		 * COEFF_RDY reload) drew a light band from the paired UI
+		 * plane's top row down when that plane moved in the same
+		 * frame: write it only when it changes.
+		 */
+		if (!sun8i_vi_scaler_unchanged(layer, src_w, src_h, dst_w,
+					       dst_h, hscale, vscale, hphase,
+					       vphase, format->format)) {
+			sun8i_vi_scaler_setup(layer, src_w, src_h, dst_w, dst_h,
+					      hscale, vscale, hphase, vphase,
+					      format);
+			sun8i_vi_scaler_enable(layer, true);
+		}
 	} else {
 		DRM_DEBUG_DRIVER("HW scaling is not needed\n");
+		layer->vsu_valid = false;
 		sun8i_vi_scaler_enable(layer, false);
 	}
 

@@ -88,9 +88,15 @@ static void sun8i_ui_layer_update_coord(struct sun8i_layer *layer,
 	regmap_write(layer->regs,
 		     SUN8I_MIXER_CHAN_UI_LAYER_SIZE(ch_base, layer->overlay),
 		     insize);
-	regmap_write(layer->regs,
-		     SUN8I_MIXER_CHAN_UI_OVL_SIZE(ch_base),
-		     insize);
+	/*
+	 * A paired channel's overlay window is the box around both planes,
+	 * which the mixer commit writes: a size in between would show for
+	 * a frame if the registers latch before that (the bar flickers).
+	 */
+	if (!layer->pair)
+		regmap_write(layer->regs,
+			     SUN8I_MIXER_CHAN_UI_OVL_SIZE(ch_base),
+			     insize);
 
 	if (insize != outsize || hphase || vphase) {
 		u32 hscale, vscale;
@@ -145,6 +151,51 @@ static void sun8i_ui_layer_update_buffer(struct sun8i_layer *layer,
 		     lower_32_bits(dma_addr));
 }
 
+/* src and CRTC sizes differ: the channel's scaler would be on */
+static bool sun8i_ui_scaled(const struct drm_plane_state *s)
+{
+	return s->src_w >> 16 != s->crtc_w || s->src_h >> 16 != s->crtc_h;
+}
+
+/*
+ * The two planes of a UI channel share its overlay window and blender
+ * pipe (the mixer commit sizes both to the box around them). Where they
+ * overlap, the upper layer replaces the lower one, clear pixels and all,
+ * and the channel's scaler would scale both: refuse either while both
+ * show.
+ */
+static int sun8i_ui_pair_check(struct sun8i_layer *layer,
+			       struct drm_atomic_commit *state,
+			       struct drm_plane_state *new_state,
+			       struct drm_crtc_state *crtc_state)
+{
+	struct drm_plane_state *other;
+	struct drm_rect r;
+
+	other = drm_atomic_get_plane_state(state, &layer->pair->plane);
+	if (IS_ERR(other))
+		return PTR_ERR(other);
+
+	if (!new_state->visible || other->crtc != new_state->crtc ||
+	    !other->fb)
+		return 0;
+
+	if (sun8i_ui_scaled(new_state) || sun8i_ui_scaled(other)) {
+		DRM_DEBUG_DRIVER("No scaling with both UI channel planes on\n");
+		return -EINVAL;
+	}
+
+	r = DRM_RECT_INIT(other->crtc_x, other->crtc_y,
+			  other->crtc_w, other->crtc_h);
+	if (drm_rect_intersect(&r, &new_state->dst)) {
+		DRM_DEBUG_DRIVER("Plane overlaps plane %d of its UI channel\n",
+				 layer->pair->plane.base.id);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static int sun8i_ui_layer_atomic_check(struct drm_plane *plane,
 				       struct drm_atomic_commit *state)
 {
@@ -179,10 +230,14 @@ static int sun8i_ui_layer_atomic_check(struct drm_plane *plane,
 		max_scale = SUN8I_UI_SCALER_SCALE_MAX;
 	}
 
-	return drm_atomic_helper_check_plane_state(new_plane_state,
-						   crtc_state,
-						   min_scale, max_scale,
-						   true, true);
+	ret = drm_atomic_helper_check_plane_state(new_plane_state,
+						  crtc_state,
+						  min_scale, max_scale,
+						  true, true);
+	if (ret || !layer->pair)
+		return ret;
+
+	return sun8i_ui_pair_check(layer, state, new_plane_state, crtc_state);
 }
 
 
@@ -291,6 +346,71 @@ struct sun8i_layer *sun8i_ui_layer_init_one(struct drm_device *drm,
 	}
 
 	drm_plane_helper_add(&layer->plane, &sun8i_ui_layer_helper_funcs);
+
+	return layer;
+}
+
+/*
+ * A second plane on layer 1 of the UI channel of @first. It stacks with
+ * @first: its zpos (there because DRM wants every plane to have one or
+ * none) is ignored. Its immutable PAIRED_PLANE property holds @first's
+ * plane id.
+ */
+struct sun8i_layer *sun8i_ui_layer_init_pair(struct drm_device *drm,
+					     struct sun8i_layer *first,
+					     int plane_cnt)
+{
+	struct drm_property *prop;
+	struct sun8i_layer *layer;
+	int ret;
+
+	layer = devm_kzalloc(drm->dev, sizeof(*layer), GFP_KERNEL);
+	if (!layer)
+		return ERR_PTR(-ENOMEM);
+
+	layer->type = SUN8I_LAYER_TYPE_UI;
+	layer->index = first->index;
+	layer->channel = first->channel;
+	layer->overlay = 1;
+	layer->regs = first->regs;
+	layer->cfg = first->cfg;
+
+	/* possible crtcs are set later */
+	ret = drm_universal_plane_init(drm, &layer->plane, 0,
+				       &sun8i_ui_layer_funcs,
+				       sun8i_ui_layer_formats,
+				       ARRAY_SIZE(sun8i_ui_layer_formats),
+				       sun8i_layer_modifiers,
+				       DRM_PLANE_TYPE_OVERLAY, NULL);
+	if (ret) {
+		dev_err(drm->dev, "Couldn't initialize layer\n");
+		return ERR_PTR(ret);
+	}
+
+	ret = drm_plane_create_alpha_property(&layer->plane);
+	if (ret) {
+		dev_err(drm->dev, "Couldn't add alpha property\n");
+		return ERR_PTR(ret);
+	}
+
+	ret = drm_plane_create_zpos_property(&layer->plane, first->index,
+					     0, plane_cnt - 1);
+	if (ret) {
+		dev_err(drm->dev, "Couldn't add zpos property\n");
+		return ERR_PTR(ret);
+	}
+
+	prop = drm_property_create_range(drm, DRM_MODE_PROP_IMMUTABLE,
+					 "PAIRED_PLANE", 0, U32_MAX);
+	if (!prop)
+		return ERR_PTR(-ENOMEM);
+	drm_object_attach_property(&layer->plane.base, prop,
+				   first->plane.base.id);
+
+	drm_plane_helper_add(&layer->plane, &sun8i_ui_layer_helper_funcs);
+
+	layer->pair = first;
+	first->pair = layer;
 
 	return layer;
 }

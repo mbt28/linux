@@ -158,6 +158,9 @@ struct cedrus_ctx {
 	struct v4l2_pix_format		ref_fmt;
 	unsigned int			rotation;
 	unsigned int			rotation_req;
+	/* V4L2_CID_ROTATE, and whether user space has set it */
+	struct v4l2_ctrl		*rotate_ctrl;
+	bool				rotation_user;
 	struct cedrus_dec_ops		*current_codec;
 	unsigned int			bit_depth;
 
@@ -224,6 +227,21 @@ struct cedrus_ctx {
 		} vp8;
 		struct {
 			unsigned int	subsampling;
+			/*
+			 * Rotation: the picture is decoded into rot_buf
+			 * (32x32 tiled, ref_fmt), then the MPEG engine's
+			 * rotate pass writes it turned into the CAPTURE
+			 * buffer. rot_pass: 1 while decoding, 2 while
+			 * rotating.
+			 */
+			unsigned int	rot_pass;
+			void		*rot_cookie;
+			dma_addr_t	rot_buf;
+			size_t		rot_size;
+			dma_addr_t	rot_dst_luma;
+			dma_addr_t	rot_dst_chroma;
+			u16		rot_width;
+			u16		rot_height;
 		} jpeg;
 		struct {
 			const struct cedrus_enc_format	*fmt;
@@ -250,7 +268,19 @@ struct cedrus_dec_ops {
 	void (*stop)(struct cedrus_ctx *ctx);
 	void (*buf_cleanup)(struct cedrus_ctx *ctx, struct vb2_buffer *vb);
 	void (*trigger)(struct cedrus_ctx *ctx);
+	/*
+	 * Optional: called from the interrupt handler after a successful
+	 * run, before the interrupt is disabled and cleared. Return true
+	 * when it started another run of the same job.
+	 */
 	bool (*trigger_next)(struct cedrus_ctx *ctx);
+	/*
+	 * Optional: called from the interrupt handler after a successful
+	 * pass, once the interrupt is disabled and cleared. Return true
+	 * when it started another pass of the same job, which then raises
+	 * its own interrupt.
+	 */
+	bool (*irq_next)(struct cedrus_ctx *ctx);
 	unsigned int (*extra_cap_size)(struct cedrus_ctx *ctx,
 				       struct v4l2_pix_format *pix_fmt);
 	/* optional, after a job that ended well: from the interrupt handler */
@@ -332,6 +362,7 @@ void cedrus_raw_job_start(struct cedrus_ctx *ctx, struct cedrus_run *run);
 
 void cedrus_jpeg_scaled_size(struct cedrus_ctx *ctx,
 			     struct v4l2_pix_format *pix_fmt);
+void cedrus_jpeg_default_rotation(struct cedrus_ctx *ctx);
 
 static inline void cedrus_write(struct cedrus_dev *dev, u32 reg, u32 val)
 {

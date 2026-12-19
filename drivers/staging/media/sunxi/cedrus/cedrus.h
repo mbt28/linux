@@ -63,6 +63,9 @@ struct cedrus_control {
 	unsigned int		capabilities;
 };
 
+/* VE frame list entries: the DPB (16) plus the frame being decoded. */
+#define CEDRUS_H264_SLOTS	18
+
 struct cedrus_h264_run {
 	const struct v4l2_ctrl_h264_decode_params	*decode_params;
 	const struct v4l2_ctrl_h264_pps			*pps;
@@ -126,6 +129,8 @@ struct cedrus_buffer {
 			void				*mv_col_buf;
 			dma_addr_t			mv_col_buf_dma;
 			ssize_t				mv_col_buf_size;
+			/* with rotation: reference slot + 1, 0 = none */
+			unsigned int			slot;
 		} h264;
 		struct {
 			void		*mv_col_buf;
@@ -144,10 +149,11 @@ struct cedrus_ctx {
 	struct v4l2_pix_format		src_fmt;
 	struct v4l2_pix_format		dst_fmt;
 	/*
-	 * Rotated output (V4L2_CID_ROTATE, H.264 only): the VE writes the
-	 * decoded picture, which later frames reference, to ref_fmt behind the
-	 * rotated copy in each CAPTURE buffer; dst_fmt describes the rotated
-	 * copy at the start. rotation is 0 when off or not supported.
+	 * Rotated output (V4L2_CID_ROTATE, H.264 only): CAPTURE buffers hold
+	 * the rotated copy (dst_fmt); the VE decodes into, and later frames
+	 * reference, an unrotated picture (ref_fmt) in a reference slot of the
+	 * context's pool (codec.h264.slots). rotation is 0 when off or not
+	 * supported.
 	 */
 	struct v4l2_pix_format		ref_fmt;
 	unsigned int			rotation;
@@ -174,6 +180,18 @@ struct cedrus_ctx {
 			void		*intra_pred_buf;
 			dma_addr_t	intra_pred_buf_dma;
 			ssize_t		intra_pred_buf_size;
+			/*
+			 * Rotation: the unrotated pictures and their
+			 * co-located motion vectors, one slot per frame
+			 * in the DPB plus the one being decoded.
+			 */
+			struct {
+				void		*buf;
+				dma_addr_t	dma;
+			} slots[CEDRUS_H264_SLOTS];
+			size_t		slot_size;
+			size_t		slot_mv_col_offset;
+			unsigned int	slot_mv_col_size;
 		} h264;
 		struct {
 			void		*neighbor_info_buf;
@@ -349,25 +367,12 @@ static inline unsigned int cedrus_nv12_size(const struct v4l2_pix_format *fmt)
 	return fmt->bytesperline * fmt->height * 3 / 2;
 }
 
-/*
- * Where the VE writes the decoded picture, the one later frames reference:
- * the CAPTURE buffer itself, or with rotation the unrotated copy kept
- * behind the rotated picture.
- */
+/* Where the VE writes the decoded picture (rotation: see cedrus_h264.c). */
 static inline dma_addr_t cedrus_dst_buf_addr(struct cedrus_ctx *ctx,
 					     struct vb2_buffer *buf,
 					     unsigned int plane)
 {
-	if (!buf)
-		return 0;
-
-	if (ctx->rotation)
-		return cedrus_buf_addr(buf, NULL, 0) +
-		       cedrus_nv12_size(&ctx->dst_fmt) +
-		       (dma_addr_t)ctx->ref_fmt.bytesperline *
-		       ctx->ref_fmt.height * plane;
-
-	return cedrus_buf_addr(buf, &ctx->dst_fmt, plane);
+	return buf ? cedrus_buf_addr(buf, &ctx->dst_fmt, plane) : 0;
 }
 
 /* The rotated copy: the picture user space gets. */

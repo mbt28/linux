@@ -242,6 +242,21 @@ void sun8i_csc_config(struct sun8i_layer *layer,
 
 	base = ccsc_base[layer->cfg->ccsc][layer->channel];
 
+	/* unchanged and still on (see struct sun8i_layer): nothing to write */
+	if (mode != SUN8I_CSC_MODE_OFF) {
+		u32 key[3] = { mode, state->color_encoding, state->color_range };
+		u32 ctrl = 0;
+
+		regmap_read(layer->regs, SUN8I_CSC_CTRL(base), &ctrl);
+		if (layer->csc_valid && ctrl == SUN8I_CSC_CTRL_EN &&
+		    !memcmp(key, layer->csc_key, sizeof(key)))
+			return;
+		memcpy(layer->csc_key, key, sizeof(key));
+		layer->csc_valid = true;
+	} else {
+		layer->csc_valid = false;
+	}
+
 	sun8i_csc_setup(layer->regs, base,
 			mode, state->color_encoding,
 			state->color_range);

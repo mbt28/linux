@@ -147,7 +147,13 @@ void cedrus_dst_format_set(struct cedrus_dev *dev,
 			      VE_SECONDARY_OUT_FMT_EXT_YV12;
 			break;
 		}
-		cedrus_write(dev, VE_PRIMARY_OUT_FMT, reg);
+		/*
+		 * The secondary (rotate/scale-down) output in the same format,
+		 * which has the same codes in bits 0-2: JPEG is written only
+		 * through it, and left alone it stays 32x32 tiled.
+		 */
+		cedrus_write(dev, VE_PRIMARY_OUT_FMT, reg | (reg >> 4));
+		cedrus_write(dev, VE_CHROMA_BUF_LEN, VE_SECONDARY_OUT_FMT_EXT);
 
 		reg = chroma_size / 2;
 		cedrus_write(dev, VE_PRIMARY_CHROMA_BUF_LEN, reg);

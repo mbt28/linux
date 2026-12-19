@@ -248,13 +248,37 @@ static int cedrus_g_fmt_vid_out(struct file *file, void *priv,
 	return 0;
 }
 
-static int cedrus_try_fmt_vid_cap_p(struct cedrus_ctx *ctx,
-				    struct v4l2_pix_format *pix_fmt)
+/*
+ * The rotation that applies: H.264 only. The H.265 engine's secondary
+ * output (VE_DEC_H265_SDRT_*, line stride in 0xcc) only scales down on the
+ * D1: no setting of its control registers rotates it.
+ */
+static unsigned int cedrus_effective_rotation(struct cedrus_ctx *ctx)
 {
-	struct cedrus_format *fmt =
-		cedrus_find_format(ctx, pix_fmt->pixelformat,
-				   CEDRUS_DECODE_DST);
+	if (!cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED) ||
+	    ctx->src_fmt.pixelformat != V4L2_PIX_FMT_H264_SLICE)
+		return 0;
 
+	return ctx->rotation_req;
+}
+
+/*
+ * The CAPTURE format and, with rotation, the format of the unrotated
+ * picture kept behind the rotated one. The VE writes the rotated copy of
+ * the whole coded picture with a stride of the coded height: the rows the
+ * coded size adds below the picture end up left of it at 90 degrees.
+ */
+static int cedrus_cap_format(struct cedrus_ctx *ctx,
+			     struct v4l2_pix_format *pix_fmt,
+			     struct v4l2_pix_format *ref_fmt,
+			     unsigned int rotation)
+{
+	struct cedrus_format *fmt;
+
+	if (rotation)
+		pix_fmt->pixelformat = V4L2_PIX_FMT_NV12;
+
+	fmt = cedrus_find_format(ctx, pix_fmt->pixelformat, CEDRUS_DECODE_DST);
 	if (!fmt)
 		return -EINVAL;
 
@@ -263,10 +287,47 @@ static int cedrus_try_fmt_vid_cap_p(struct cedrus_ctx *ctx,
 	pix_fmt->height = ctx->src_fmt.height;
 	cedrus_prepare_format(pix_fmt);
 
+	if (rotation) {
+		*ref_fmt = *pix_fmt;
+		if (rotation == 90 || rotation == 270) {
+			pix_fmt->width = ref_fmt->height;
+			pix_fmt->height = ref_fmt->width;
+		}
+		pix_fmt->bytesperline = pix_fmt->width;
+		pix_fmt->sizeimage = cedrus_nv12_size(pix_fmt) +
+				     ref_fmt->sizeimage;
+		return 0;
+	}
+
 	if (ctx->current_codec->extra_cap_size)
 		pix_fmt->sizeimage +=
 			ctx->current_codec->extra_cap_size(ctx, pix_fmt);
 
+	return 0;
+}
+
+static int cedrus_try_fmt_vid_cap_p(struct cedrus_ctx *ctx,
+				    struct v4l2_pix_format *pix_fmt)
+{
+	struct v4l2_pix_format ref_fmt;
+
+	return cedrus_cap_format(ctx, pix_fmt, &ref_fmt,
+				 cedrus_effective_rotation(ctx));
+}
+
+/* Set the CAPTURE format (and the rotation it is laid out for). */
+static int cedrus_set_cap_format(struct cedrus_ctx *ctx,
+				 struct v4l2_pix_format *pix_fmt)
+{
+	unsigned int rotation = cedrus_effective_rotation(ctx);
+	int ret;
+
+	ret = cedrus_cap_format(ctx, pix_fmt, &ctx->ref_fmt, rotation);
+	if (ret)
+		return ret;
+
+	ctx->dst_fmt = *pix_fmt;
+	ctx->rotation = rotation;
 	return 0;
 }
 
@@ -303,25 +364,29 @@ static int cedrus_s_fmt_vid_cap(struct file *file, void *priv,
 {
 	struct cedrus_ctx *ctx = cedrus_file2ctx(file);
 	struct vb2_queue *vq;
-	int ret;
 
 	vq = v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type);
 	if (vb2_is_busy(vq))
 		return -EBUSY;
 
-	ret = cedrus_try_fmt_vid_cap(file, priv, f);
-	if (ret)
-		return ret;
-
-	ctx->dst_fmt = f->fmt.pix;
-
-	return 0;
+	return cedrus_set_cap_format(ctx, &f->fmt.pix);
 }
 
 void cedrus_reset_cap_format(struct cedrus_ctx *ctx)
 {
-	ctx->dst_fmt.pixelformat = 0;
-	cedrus_try_fmt_vid_cap_p(ctx, &ctx->dst_fmt);
+	struct v4l2_pix_format pix_fmt = ctx->dst_fmt;
+
+	pix_fmt.pixelformat = 0;
+	cedrus_set_cap_format(ctx, &pix_fmt);
+}
+
+/* After a rotation change: same pixel format, new layout. */
+void cedrus_update_cap_format(struct cedrus_ctx *ctx)
+{
+	struct v4l2_pix_format pix_fmt = ctx->dst_fmt;
+
+	if (cedrus_set_cap_format(ctx, &pix_fmt))
+		cedrus_reset_cap_format(ctx);
 }
 
 static int cedrus_s_fmt_vid_out_p(struct cedrus_ctx *ctx,

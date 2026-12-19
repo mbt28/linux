@@ -567,6 +567,7 @@
 
 #define VE_H264_CTRL			0x220
 #define VE_H264_CTRL_VP8			BIT(29)
+#define VE_H264_CTRL_ROTATE_SCALE_OUT_EN	BIT(9)
 #define VE_H264_CTRL_VLD_DATA_REQ_INT		BIT(2)
 #define VE_H264_CTRL_DECODE_ERR_INT		BIT(1)
 #define VE_H264_CTRL_SLICE_DECODE_INT		BIT(0)
@@ -607,6 +608,15 @@
 #define VE_H264_VLD_LEN			0x238
 #define VE_H264_VLD_END			0x23c
 #define VE_H264_SDROT_CTRL		0x240
+/*
+ * Measured on the D1: bits 0-2 rotate the secondary output (0 none, 1 90,
+ * 2 180, 3 270 degrees clockwise, 4 mirror left-right, 5 mirror top-bottom;
+ * 6 hangs the VE), bits 8-9 / 10-11 scale it down horizontally /
+ * vertically (1 = 1/2, 2 = 1/4). Bits 12, 13 and 20 hang the VE.
+ */
+#define VE_H264_SDROT_CTRL_ANGLE(a)		SHIFT_AND_MASK_BITS(a, 2, 0)
+#define VE_H264_SDROT_LUMA		0x244
+#define VE_H264_SDROT_CHROMA		0x248
 #define VE_H264_OUTPUT_FRAME_IDX	0x24c
 #define VE_H264_EXTRA_BUFFER1		0x250
 #define VE_H264_EXTRA_BUFFER2		0x254

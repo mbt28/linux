@@ -28,6 +28,7 @@ int cedrus_queue_init(void *priv, struct vb2_queue *src_vq,
 		      struct vb2_queue *dst_vq);
 void cedrus_prepare_format(struct v4l2_pix_format *pix_fmt);
 void cedrus_reset_cap_format(struct cedrus_ctx *ctx);
+void cedrus_update_cap_format(struct cedrus_ctx *ctx);
 void cedrus_reset_out_format(struct cedrus_ctx *ctx);
 
 #endif

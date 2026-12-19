@@ -1,0 +1,95 @@
+# Upstream status
+
+The aim is to carry as few patches as possible: everything that is not
+specific to our boards goes to mainline Linux.
+
+## F1C100s/F1C200s series (based on v7.4-rc6)
+
+All 22 are ready and none has been sent. Every series was tested on the
+Lctech Pi F1C200s, and all of them together on v7.4-rc7.
+
+| # | Branch | Patches | Kind | Tree | Needs first |
+|---|---|---|---|---|---|
+| 01 | `upstream/01-clk-suniv` | 3 | PATCH | clk (sunxi) | |
+| 02 | `upstream/02-dmaengine-sun4i-ddma-irq` | 1 | PATCH | dmaengine | |
+| 03 | `upstream/03-spi-sun6i-f1c100s-dma` | 3 | PATCH | dmaengine + spi | |
+| 04 | `upstream/04-usb-musb` | 2 | PATCH | usb | |
+| 05 | `upstream/05-media-cedrus` | 4 | PATCH | media (staging) | |
+| 06 | `upstream/06-asoc-sun4i-codec` | 1 | PATCH | ASoC | |
+| 07 | `upstream/07-dts-lctech-pi-codec` | 1 | PATCH | sunxi DT | |
+| 08 | `upstream/08-net-ipheth` | 1 | PATCH net | net | |
+| 09 | `upstream/09-media-suniv-di` | 5 | PATCH | media + sunxi DT | |
+| 10 | `upstream/10-media-cedrus-suniv` | 5 | PATCH | media (staging) + sunxi | 01 patch 3 for 297 MHz |
+| 11 | `upstream/11-drm-sun4i-f1c100s` | 14 | PATCH | drm-misc + sunxi DT | |
+| 12 | `upstream/12-media-cedrus-jpeg-v2` | 5 | PATCH v2 | media (staging) | |
+| 13 | `upstream/13-media-cedrus-jpeg-suniv` | 2 | PATCH | media (staging) | 10, 12 |
+| 14 | `upstream/14-media-cedrus-enc-rotate-suniv` | 2 | PATCH | media (staging) | 13 |
+| 15 | `upstream/15-media-suniv-tvd-RFC` | 5 | RFC | media + clk + sunxi DT | |
+| 16 | `upstream/16-drm-sun4i-f1c100s-tve` | 11 | PATCH | drm-misc + clk + sunxi DT | 11 |
+| 17 | `upstream/17-media-cedrus-jpeg-422-scale` | 2 | PATCH | media (uAPI + staging) | 14 |
+| 18 | `upstream/18-drm-sun4i-frontend-m2m-RFC` | 2 | RFC | drm-misc + media | 11 |
+| 19 | `upstream/19-drm-sun4i-palette` | 1 | PATCH | drm-misc | 11 |
+| 20 | `upstream/20-drm-colorkey-RFC` | 2 | RFC | drm-misc | 11, 19 |
+| 21 | `upstream/21-media-mpeg1-RFC` | 2 | RFC | media (uAPI + staging) | |
+| 22 | `upstream/22-media-mpeg4-RFC` | 4 | RFC | media (uAPI + staging) | 10 |
+
+What each series does:
+- **01-08:** fixes. Covers the clocks, the DMA interrupt bits, SPI DMA
+  bursts, the MUSB endpoint count with a PIO fallback, cedrus leaks and
+  H.264 long-term references, codec clock sharing, the board's codec
+  node, and the ipheth URBs.
+- **09:** a new driver for the F1C100s de-interlacer.
+- **10, 13, 14, 17:** the video engine (cedrus) on the F1C100s. JPEG
+  decoding (4:2:0, then 4:2:2 and 4:4:4 with scaling), plus a JPEG
+  encoder and picture rotation built from register traces.
+- **11, 16, 18, 19:** the F1C100s display pipeline:
+  - panel output and the hardware cursor
+  - writeback, colour encoding and range
+  - the TV encoder in every analog standard
+  - the frontend as a memory-to-memory scaler
+  - palette layers
+- **12:** v2 of Emmanuel Gil Peyrot's cedrus JPEG decoder, stalled
+  upstream since February 2025. Write to him and Jernej Skrabec before
+  sending.
+- **15:** RFC, the F1C100s composite video decoder.
+- **20:** RFC, a core DRM colour-key plane property.
+- **21, 22:** RFC, stateless decoding of MPEG-1 and MPEG-4 Part 2
+  (including H.263 and Sorenson Spark), with new uAPI.
+
+A series that needs another one first carries that one's commits below
+its own on its branch. The mail files carry only the series' own
+patches. When stacked, 10 and 11 conflict in context in
+`suniv-f1c100s.dtsi`. So do 15 and 09: in MAINTAINERS, the media Kconfig
+and the Makefile. Each applies on its own on v7.4-rc6.
+
+## Before sending
+
+1. **Sign-off:** the author adds `Signed-off-by` to every patch
+   (`git rebase --signoff`). Then regenerate the mail files.
+2. **Recipients:** To/Cc come from `scripts/get_maintainer.pl`. With a
+   full clone, `b4 prep --auto-to-cc` also adds the authors of the
+   commits named in `Fixes:`.
+3. **How to send:** each series separately, to its own recipients. Most
+   carry To/Cc on the cover letter, so use
+   `git send-email --to-cover --cc-cover` (or `b4 send`). Send 08 as
+   `[PATCH net]`.
+4. **Taking over someone's series (12):** write to the original authors
+   first.
+5. **Order:** 10 before 13, 14, 17 and 22; 11 before 16, 18, 19 and 20.
+   Send the fixes (01-08) first.
+
+## T113 and F133 (D1s)
+
+Mainline supports both chips, so their fixes can go up too. None is
+ready yet. Candidates from the `f133b` branch and the DLT113IS patches
+(see [patches.md](patches.md)):
+- the D1/T113 TV encoder and composite output
+- the cedrus SRAM claim made optional and the video engine node
+- the D1 G2D rotation (sun8i-rotate)
+- the D1 mixer fixes (cursor and second plane, register writes in
+  vblank)
+- MMC request completion fixes
+- the D1 analog codec
+
+Patches taken from others' unmerged series wait for those series. That
+covers Kuba Szczodrzyński's LVDS and Aleksandr Shubin's PWM.

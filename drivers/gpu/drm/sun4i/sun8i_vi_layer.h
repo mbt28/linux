@@ -54,6 +54,11 @@
 struct sun8i_mixer;
 struct sun8i_layer;
 
+struct sun8i_vi_park;
+void sun8i_vi_layer_park(struct sun8i_layer *layer);
+void sun8i_vi_layer_share(struct sun8i_layer *overlay,
+			  struct sun8i_layer *cursor,
+			  struct sun8i_vi_park *park);
 struct sun8i_layer *sun8i_vi_layer_init_one(struct drm_device *drm,
 					    enum drm_plane_type type,
 					    struct regmap *regs,

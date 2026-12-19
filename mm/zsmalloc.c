@@ -1765,6 +1765,14 @@ static int zs_page_migrate(struct page *newpage, struct page *page,
 	unsigned int obj_idx;
 
 	/*
+	 * zram keeps its zspages out of CMA (PF_MEMALLOC_NOCMA); compaction
+	 * must not move one in. A failed migration leaves the page where it
+	 * is, as when the zspage lock cannot be taken below.
+	 */
+	if (is_migrate_cma_page(newpage))
+		return -EBUSY;
+
+	/*
 	 * TODO: nothing prevents a zspage from getting destroyed while
 	 * it is isolated for migration, as the page lock is temporarily
 	 * dropped after zs_page_isolate() succeeded: we should rework that

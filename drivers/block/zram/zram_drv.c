@@ -26,6 +26,7 @@
 #include <linux/backing-dev.h>
 #include <linux/string.h>
 #include <linux/vmalloc.h>
+#include <linux/sched/mm.h>
 #include <linux/err.h>
 #include <linux/idr.h>
 #include <linux/sysfs.h>
@@ -58,6 +59,23 @@ static size_t huge_class_size;
 static const struct block_device_operations zram_devops;
 
 static void slot_free(struct zram *zram, unsigned long index);
+
+/*
+ * The compressed pages stay movable (compaction may move them) but out of
+ * CMA: they cannot be reclaimed, only migrated, and on a small board whose
+ * CMA is most of the free memory a full CMA area of zspages starves the
+ * contiguous allocations CMA exists for (PF_MEMALLOC_NOCMA, zsmalloc's
+ * migration refusing a CMA destination).
+ */
+static unsigned long zram_zs_malloc(struct zs_pool *pool, size_t size,
+				    gfp_t gfp, int nid)
+{
+	unsigned int flags = memalloc_flags_save(PF_MEMALLOC_NOCMA);
+	unsigned long handle = zs_malloc(pool, size, gfp, nid);
+
+	memalloc_flags_restore(flags);
+	return handle;
+}
 
 /*
  * entry locking rules:
@@ -2262,7 +2280,7 @@ static int write_incompressible_page(struct zram *zram, struct page *page,
 	 * to do optimistic and fallback to pessimistic handle allocation,
 	 * like we do for compressible pages.
 	 */
-	handle = zs_malloc(zram->mem_pool, PAGE_SIZE,
+	handle = zram_zs_malloc(zram->mem_pool, PAGE_SIZE,
 			   GFP_NOIO | __GFP_NOWARN |
 			   __GFP_HIGHMEM | __GFP_MOVABLE, page_to_nid(page));
 	if (IS_ERR_VALUE(handle))
@@ -2326,7 +2344,7 @@ static int zram_write_page(struct zram *zram, struct page *page,
 		return write_incompressible_page(zram, page, index);
 	}
 
-	handle = zs_malloc(zram->mem_pool, comp_len,
+	handle = zram_zs_malloc(zram->mem_pool, comp_len,
 			   GFP_NOIO | __GFP_NOWARN |
 			   __GFP_HIGHMEM | __GFP_MOVABLE, page_to_nid(page));
 	if (IS_ERR_VALUE(handle)) {
@@ -2530,7 +2548,7 @@ static int recompress_slot(struct zram *zram, unsigned long index,
 	 * modify zsmalloc API to return this information. For now, we will
 	 * make do with the node of the page allocated for recompression.
 	 */
-	handle_new = zs_malloc(zram->mem_pool, comp_len_new,
+	handle_new = zram_zs_malloc(zram->mem_pool, comp_len_new,
 			       GFP_NOIO | __GFP_NOWARN |
 			       __GFP_HIGHMEM | __GFP_MOVABLE,
 			       page_to_nid(page));

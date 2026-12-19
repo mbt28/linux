@@ -462,10 +462,16 @@ static int sun4i_codec_prepare_playback(struct snd_pcm_substream *substream,
 	regmap_field_set_bits(scodec->reg_dac_fifoc,
 			      BIT(SUN4I_CODEC_DAC_FIFOC_FIFO_FLUSH));
 
-	/* Set TX FIFO Empty Trigger Level */
+	/*
+	 * Set TX FIFO Empty Trigger Level: request DMA once the FIFO has
+	 * drained to 64 of its 128 samples instead of 15, so a transient
+	 * bus/DMA stall (e.g. the ADC channel being serviced in full duplex)
+	 * has half a FIFO of margin before the DAC runs dry. TXTL is 7 bits
+	 * wide (14:8).
+	 */
 	regmap_field_update_bits(scodec->reg_dac_fifoc,
-				 0x3f << SUN4I_CODEC_DAC_FIFOC_TX_TRIG_LEVEL,
-				 0xf << SUN4I_CODEC_DAC_FIFOC_TX_TRIG_LEVEL);
+				 0x7f << SUN4I_CODEC_DAC_FIFOC_TX_TRIG_LEVEL,
+				 0x40 << SUN4I_CODEC_DAC_FIFOC_TX_TRIG_LEVEL);
 
 	if (substream->runtime->rate > 32000)
 		/* Use 64 bits FIR filter */
@@ -478,9 +484,13 @@ static int sun4i_codec_prepare_playback(struct snd_pcm_substream *substream,
 				 BIT(SUN4I_CODEC_DAC_FIFOC_FIR_VERSION),
 				 val);
 
-	/* Send zeros when we have an underrun */
-	regmap_field_clear_bits(scodec->reg_dac_fifoc,
-				BIT(SUN4I_CODEC_DAC_FIFOC_SEND_LASAT));
+	/*
+	 * Hold the last sample when we have an underrun instead of sending
+	 * zeros: a short DMA hiccup then stays a brief glitch rather than a
+	 * drop to silence (and a step/pop back on recovery).
+	 */
+	regmap_field_set_bits(scodec->reg_dac_fifoc,
+			      BIT(SUN4I_CODEC_DAC_FIFOC_SEND_LASAT));
 
 	return 0;
 };

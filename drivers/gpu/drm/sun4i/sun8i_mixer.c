@@ -15,6 +15,7 @@
 #include <linux/of_graph.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
+#include <linux/sched.h>
 #include <linux/sort.h>
 
 #include <drm/drm_atomic.h>
@@ -443,6 +444,17 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 	if (mixer->cfg->de_type != SUN8I_MIXER_DE33)
 		regmap_write(engine->regs, SUN8I_MIXER_GLOBAL_DBUFF,
 			     SUN8I_MIXER_GLOBAL_DBUFF_ENABLE);
+
+	if (mixer->wq) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&mixer->wq_lock, flags);
+		if (mixer->wq_owner == current) {
+			mixer->wq_owner = NULL;
+			mixer->wq_ready = mixer->wq_len > 0;
+		}
+		spin_unlock_irqrestore(&mixer->wq_lock, flags);
+	}
 }
 
 static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
@@ -589,7 +601,104 @@ static void sun8i_mixer_mode_set(struct sunxi_engine *engine,
 			 interlaced ? "on" : "off");
 }
 
+/*
+ * live_regs: the registers of a commit go to the queue while the CRTC
+ * runs before and after it (its vblank interrupt applies them); other
+ * writes, such as probe, mode set and a CRTC being switched on or off,
+ * go straight to the hardware.
+ */
+static void sun8i_mixer_atomic_begin(struct sunxi_engine *engine,
+				     struct drm_crtc_state *old_state)
+{
+	struct sun8i_mixer *mixer = engine_to_sun8i_mixer(engine);
+	unsigned long flags;
+
+	if (!mixer->wq || !old_state->active || !old_state->crtc->state->active)
+		return;
+
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	mixer->wq_owner = current;
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+}
+
+static void sun8i_mixer_wq_apply(struct sun8i_mixer *mixer)
+{
+	unsigned int i;
+
+	for (i = 0; i < mixer->wq_len; i++)
+		writel(mixer->wq[i].val, mixer->base + mixer->wq[i].reg);
+	mixer->wq_len = 0;
+	mixer->wq_ready = false;
+}
+
+static void sun8i_mixer_vblank(struct sunxi_engine *engine)
+{
+	struct sun8i_mixer *mixer = engine_to_sun8i_mixer(engine);
+	unsigned long flags;
+
+	if (!mixer->wq)
+		return;
+
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	if (mixer->wq_ready)
+		sun8i_mixer_wq_apply(mixer);
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+}
+
+static int sun8i_mixer_reg_read(void *ctx, unsigned int reg, unsigned int *val)
+{
+	struct sun8i_mixer *mixer = ctx;
+	unsigned long flags;
+	int i;
+
+	*val = readl(mixer->base + reg);
+
+	/* a commit reads back its own queued writes */
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	if (mixer->wq_owner == current || mixer->wq_ready)
+		for (i = mixer->wq_len - 1; i >= 0; i--)
+			if (mixer->wq[i].reg == reg) {
+				*val = mixer->wq[i].val;
+				break;
+			}
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+
+	return 0;
+}
+
+static int sun8i_mixer_reg_write(void *ctx, unsigned int reg, unsigned int val)
+{
+	struct sun8i_mixer *mixer = ctx;
+	unsigned long flags;
+
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	if (mixer->wq_owner == current) {
+		if (mixer->wq_len < SUN8I_MIXER_WQ_LEN) {
+			mixer->wq[mixer->wq_len].reg = reg;
+			mixer->wq[mixer->wq_len].val = val;
+			mixer->wq_len++;
+			spin_unlock_irqrestore(&mixer->wq_lock, flags);
+			return 0;
+		}
+		/* too long for the queue: what is queued, then the rest, now */
+		if (!mixer->wq_full_warned) {
+			mixer->wq_full_warned = true;
+			pr_warn("sun8i-mixer: write queue full, writing at once\n");
+		}
+		sun8i_mixer_wq_apply(mixer);
+	} else if (mixer->wq_ready) {
+		/* keep the order: what waits for the vblank goes first */
+		sun8i_mixer_wq_apply(mixer);
+	}
+	writel(val, mixer->base + reg);
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+
+	return 0;
+}
+
 static const struct sunxi_engine_ops sun8i_engine_ops = {
+	.atomic_begin	= sun8i_mixer_atomic_begin,
+	.vblank_quirk	= sun8i_mixer_vblank,
 	.commit		= sun8i_mixer_commit,
 	.layers_init	= sun8i_layers_init,
 	.mode_set	= sun8i_mixer_mode_set,
@@ -601,6 +710,17 @@ static const struct regmap_config sun8i_mixer_regmap_config = {
 	.val_bits	= 32,
 	.reg_stride	= 4,
 	.max_register	= 0xffffc, /* guessed */
+};
+
+static const struct regmap_config sun8i_mixer_wq_regmap_config = {
+	.name		= "layers",
+	.reg_bits	= 32,
+	.val_bits	= 32,
+	.reg_stride	= 4,
+	.max_register	= 0xffffc, /* guessed */
+	.reg_read	= sun8i_mixer_reg_read,
+	.reg_write	= sun8i_mixer_reg_write,
+	.fast_io	= true,
 };
 
 static const struct regmap_config sun8i_top_regmap_config = {
@@ -747,8 +867,19 @@ static int sun8i_mixer_bind(struct device *dev, struct device *master,
 	if (IS_ERR(regs))
 		return PTR_ERR(regs);
 
-	mixer->engine.regs = devm_regmap_init_mmio(dev, regs,
-						   &sun8i_mixer_regmap_config);
+	if (mixer->cfg->live_regs) {
+		mixer->base = regs;
+		spin_lock_init(&mixer->wq_lock);
+		mixer->wq = devm_kcalloc(dev, SUN8I_MIXER_WQ_LEN,
+					 sizeof(*mixer->wq), GFP_KERNEL);
+		if (!mixer->wq)
+			return -ENOMEM;
+		mixer->engine.regs = devm_regmap_init(dev, NULL, mixer,
+						      &sun8i_mixer_wq_regmap_config);
+	} else {
+		mixer->engine.regs = devm_regmap_init_mmio(dev, regs,
+							   &sun8i_mixer_regmap_config);
+	}
 	if (IS_ERR(mixer->engine.regs)) {
 		dev_err(dev, "Couldn't create the mixer regmap\n");
 		return PTR_ERR(mixer->engine.regs);
@@ -985,6 +1116,7 @@ static const struct sun8i_mixer_cfg sun20i_d1_mixer0_cfg = {
 	.vi_num		= 1,
 	.vi_cursor	= true,
 	.ui_pair	= true,
+	.live_regs	= true,
 };
 
 static const struct sun8i_mixer_cfg sun20i_d1_mixer1_cfg = {
@@ -1000,6 +1132,7 @@ static const struct sun8i_mixer_cfg sun20i_d1_mixer1_cfg = {
 	.mod_rate	= 297000000,
 	.ui_num		= 0,
 	.vi_num		= 1,
+	.live_regs	= true,
 };
 
 static const struct sun8i_mixer_cfg sun50i_a64_mixer0_cfg = {

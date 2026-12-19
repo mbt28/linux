@@ -477,6 +477,8 @@ static void __set_pfnblock_flags_mask(struct page *page, unsigned long pfn,
 	do {
 	} while (!try_cmpxchg(bitmap_word, &word, (word & ~mask) | flags));
 }
+/* for zsmalloc (a module here): is_migrate_cma_page() on a migration target */
+EXPORT_SYMBOL_GPL(get_pfnblock_migratetype);
 
 /**
  * set_pfnblock_bit - Set a standalone bit of a pageblock
@@ -3428,7 +3430,14 @@ struct page *rmqueue(struct zone *preferred_zone,
 {
 	struct page *page;
 
-	if (likely(pcp_allowed_order(order))) {
+	/*
+	 * Freed CMA pages are kept on the movable per-cpu lists, which do not
+	 * look at ALLOC_CMA: a movable allocation without it (PF_MEMALLOC_NOCMA)
+	 * takes its page from the buddy lists, which do.
+	 */
+	if (likely(pcp_allowed_order(order)) &&
+	    likely((alloc_flags & ALLOC_CMA) ||
+		   migratetype != MIGRATE_MOVABLE)) {
 		page = rmqueue_pcplist(preferred_zone, zone, order,
 				       migratetype, alloc_flags);
 		if (likely(page))
@@ -3797,7 +3806,12 @@ alloc_flags_nofragment(struct zone *zone, gfp_t gfp_mask)
 static inline unsigned int alloc_flags_cma(gfp_t gfp_mask)
 {
 #ifdef CONFIG_CMA
-	if (gfp_migratetype(gfp_mask) == MIGRATE_MOVABLE)
+	/*
+	 * PF_MEMALLOC_NOCMA: movable, but kept out of CMA (zram's compressed
+	 * pages, which cannot be reclaimed, only migrated).
+	 */
+	if (gfp_migratetype(gfp_mask) == MIGRATE_MOVABLE &&
+	    !(current->flags & PF_MEMALLOC_NOCMA))
 		return ALLOC_CMA;
 #endif
 	return ALLOC_DEFAULT;

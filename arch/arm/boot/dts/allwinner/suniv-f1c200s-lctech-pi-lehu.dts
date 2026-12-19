@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Lctech Pi F1C200s as the LEHU head unit: the board, the ER-TFT050-6
+ * panel with GT911 touch, the ESP32 radios (Wi-Fi over SPI1, Bluetooth
+ * over UART0), USB in host mode, composite input, the SPI NAND layout and
+ * the CPU speeds. Product only: the board parts of the 6.18 patches
+ * 0001, 0004, 0012-0014, 0024, 0031, 0034 and 0035 on 7.4.
+ */
+
+#include "suniv-f1c200s-lctech-pi.dts"
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/dma/sun4i-a10.h>
+
+/ {
+	aliases {
+		/* ttyS1: Bluetooth HCI to the ESP32 */
+		serial1 = &uart0;
+		/* esp-hosted-ng attaches to SPI bus number 1 */
+		spi1 = &spi1;
+	};
+
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm 1 40000 0>;
+		power-supply = <&reg_vcc3v3>;
+		brightness-levels = <0 4 8 16 32 64 128 192 255>;
+		default-brightness-level = <8>;
+	};
+
+	panel {
+		compatible = "eastrising,er-tft050-6";
+		power-supply = <&reg_vcc3v3>;
+		backlight = <&backlight>;
+
+		port {
+			panel_in_tcon0: endpoint {
+				remote-endpoint = <&tcon0_out_panel>;
+			};
+		};
+	};
+
+	cpu_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-408000000 {
+			opp-hz = /bits/ 64 <408000000>;
+			clock-latency-ns = <244144>;
+		};
+
+		opp-528000000 {
+			opp-hz = /bits/ 64 <528000000>;
+			clock-latency-ns = <244144>;
+		};
+
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			clock-latency-ns = <244144>;
+		};
+
+		opp-648000000 {
+			opp-hz = /bits/ 64 <648000000>;
+			clock-latency-ns = <244144>;
+		};
+
+		opp-720000000 {
+			opp-hz = /bits/ 64 <720000000>;
+			clock-latency-ns = <244144>;
+		};
+
+		opp-792000000 {
+			opp-hz = /bits/ 64 <792000000>;
+			clock-latency-ns = <244144>;
+		};
+	};
+};
+
+&{/cpus/cpu@0} {
+	clocks = <&ccu CLK_CPU>;
+	operating-points-v2 = <&cpu_opp_table>;
+};
+
+&be0 {
+	status = "okay";
+};
+
+/*
+ * The TV decoder needs exactly 27 MHz (297 / 11) from the video PLL, which
+ * the TCON shares: fix the PLL at 297 MHz.
+ */
+&ccu {
+	assigned-clocks = <&ccu CLK_PLL_VIDEO>;
+	assigned-clock-rates = <297000000>;
+};
+
+&de {
+	status = "okay";
+};
+
+&fe0 {
+	status = "okay";
+};
+
+&i2c0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pd_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	touchscreen@5d {
+		compatible = "goodix,gt911";
+		reg = <0x5d>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 12 IRQ_TYPE_EDGE_FALLING>; /* PE12 */
+		irq-gpios = <&pio 4 12 GPIO_ACTIVE_HIGH>; /* PE12 */
+		reset-gpios = <&pio 0 0 GPIO_ACTIVE_HIGH>; /* PA0 */
+		AVDD28-supply = <&reg_vcc3v3>;
+		touchscreen-size-x = <800>;
+		touchscreen-size-y = <480>;
+	};
+};
+
+&pio {
+	spi1_pe_pins: spi1-pe-pins {
+		pins = "PE7", "PE8", "PE9", "PE10";
+		function = "spi1";
+	};
+};
+
+&pwm {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm1_pe6_pin>;
+	status = "okay";
+};
+
+&spi0 {
+	flash@0 {
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x000000 0x080000>;
+			};
+
+			partition@80000 {
+				label = "kernel.itb";
+				reg = <0x080000 0x580000>;
+			};
+
+			partition@600000 {
+				label = "rom";
+				reg = <0x600000 0x4000000>;
+			};
+
+			partition@4600000 {
+				label = "overlay";
+				reg = <0x4600000 0x3000000>;
+			};
+		};
+	};
+};
+
+/*
+ * ESP32 (ESP-Hosted-NG) on SPI1: PE7 CS, PE8 MOSI, PE9 CLK, PE10 MISO.
+ * No child node: the out-of-tree driver registers its own device on
+ * bus 1, CS 0, and claims PE2/PE3/PE4 as GPIOs itself.
+ */
+&spi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi1_pe_pins>;
+	dmas = <&dma SUN4I_DMA_NORMAL 5>, <&dma SUN4I_DMA_NORMAL 5>;
+	dma-names = "rx", "tx";
+	status = "okay";
+};
+
+&tcon0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&lcd_rgb565_pd_pins>;
+	status = "okay";
+};
+
+&tcon0_out {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	tcon0_out_panel: endpoint@0 {
+		reg = <0>;
+		remote-endpoint = <&panel_in_tcon0>;
+	};
+};
+
+/* The reversing camera on TVIN0 */
+&tvd {
+	status = "okay";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pe_pins>;
+	status = "okay";
+};
+
+&usb_otg {
+	dr_mode = "host";
+};

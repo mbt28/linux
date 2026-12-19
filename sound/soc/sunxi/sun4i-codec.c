@@ -265,6 +265,24 @@
 #define SUN50I_H616_RAMP_STEP			(4)
 #define SUN50I_H616_RDEN			(0)
 
+/*
+ * D1 / T113 (sun20i): the digital DAC is the H616's (DPC, volume, FIFO
+ * control at 0x10, TX data at 0x20); the analog side has line out only and
+ * no mixer: the DACs feed the line outputs through per-channel mute bits.
+ */
+#define SUN20I_D1_DAC_REG			(0x310)
+#define SUN20I_D1_DACL_EN			(15)
+#define SUN20I_D1_DACR_EN			(14)
+#define SUN20I_D1_LINEOUTL_EN			(13)
+#define SUN20I_D1_LMUTE				(12)	/* 1 = DACL to LINEOUTL */
+#define SUN20I_D1_LINEOUTR_EN			(11)
+#define SUN20I_D1_RMUTE				(10)	/* 1 = DACR to LINEOUTR */
+#define SUN20I_D1_LINEOUTL_DIFFEN		(6)
+#define SUN20I_D1_LINEOUTR_DIFFEN		(5)
+#define SUN20I_D1_LINEOUT_VOL			(0)
+#define SUN20I_D1_RAMP_REG			(0x31c)
+#define SUN20I_D1_RD_EN				(0)
+
 /* TODO H3 DAP (Digital Audio Processing) bits */
 
 #define SUN4I_DMA_MAX_BURST			(8)
@@ -2031,6 +2049,114 @@ static struct snd_soc_card *sun50i_h616_codec_create_card(struct device *dev)
 	return card;
 };
 
+
+static const struct snd_kcontrol_new sun20i_d1_codec_codec_controls[] = {
+	SOC_SINGLE_TLV("DAC Playback Volume", SUN4I_CODEC_DAC_DPC,
+		       SUN4I_CODEC_DAC_DPC_DVOL, 0x3f, 1,
+		       sun6i_codec_dvol_scale),
+	SOC_SINGLE_TLV("Line Out Playback Volume",
+		       SUN20I_D1_DAC_REG,
+		       SUN20I_D1_LINEOUT_VOL, 0x1f, 0,
+		       sun6i_codec_lineout_vol_scale),
+	SOC_DOUBLE("Line Out Playback Switch",
+		   SUN20I_D1_DAC_REG,
+		   SUN20I_D1_LINEOUTL_EN,
+		   SUN20I_D1_LINEOUTR_EN, 1, 0),
+};
+
+static const struct snd_kcontrol_new sun20i_d1_codec_left_controls[] = {
+	SOC_DAPM_SINGLE("DAC Playback Switch", SUN20I_D1_DAC_REG,
+			SUN20I_D1_LMUTE, 1, 0),
+};
+
+static const struct snd_kcontrol_new sun20i_d1_codec_right_controls[] = {
+	SOC_DAPM_SINGLE("DAC Playback Switch", SUN20I_D1_DAC_REG,
+			SUN20I_D1_RMUTE, 1, 0),
+};
+
+static const struct snd_soc_dapm_widget sun20i_d1_codec_codec_widgets[] = {
+	/* Digital parts of the DACs */
+	SND_SOC_DAPM_SUPPLY("DAC Enable", SUN4I_CODEC_DAC_DPC,
+			    SUN4I_CODEC_DAC_DPC_EN_DA, 0,
+			    NULL, 0),
+
+	/* Analog parts of the DACs */
+	SND_SOC_DAPM_DAC("Left DAC", "Codec Playback",
+			 SUN20I_D1_DAC_REG, SUN20I_D1_DACL_EN, 0),
+	SND_SOC_DAPM_DAC("Right DAC", "Codec Playback",
+			 SUN20I_D1_DAC_REG, SUN20I_D1_DACR_EN, 0),
+
+	/* DAC to line out, per channel (the mute bits) */
+	SOC_MIXER_ARRAY("Left Line Out Mixer", SND_SOC_NOPM, 0, 0,
+			sun20i_d1_codec_left_controls),
+	SOC_MIXER_ARRAY("Right Line Out Mixer", SND_SOC_NOPM, 0, 0,
+			sun20i_d1_codec_right_controls),
+
+	/* Line Out path */
+	SND_SOC_DAPM_OUT_DRV("Line Out Ramp Controller",
+			     SUN20I_D1_RAMP_REG, SUN20I_D1_RD_EN, 0, NULL, 0),
+	SND_SOC_DAPM_OUTPUT("LINEOUT"),
+};
+
+static const struct snd_soc_component_driver sun20i_d1_codec_codec = {
+	.controls		= sun20i_d1_codec_codec_controls,
+	.num_controls		= ARRAY_SIZE(sun20i_d1_codec_codec_controls),
+	.dapm_widgets		= sun20i_d1_codec_codec_widgets,
+	.num_dapm_widgets	= ARRAY_SIZE(sun20i_d1_codec_codec_widgets),
+	.idle_bias_on		= 1,
+	.use_pmdown_time	= 1,
+	.endianness		= 1,
+};
+
+static const struct snd_soc_dapm_route sun20i_d1_codec_card_routes[] = {
+	{ "Left DAC", NULL, "DAC Enable" },
+	{ "Right DAC", NULL, "DAC Enable" },
+
+	{ "Left Line Out Mixer", "DAC Playback Switch", "Left DAC" },
+	{ "Right Line Out Mixer", "DAC Playback Switch", "Right DAC" },
+
+	{ "Line Out Ramp Controller", NULL, "Left Line Out Mixer" },
+	{ "Line Out Ramp Controller", NULL, "Right Line Out Mixer" },
+	{ "LINEOUT", NULL, "Line Out Ramp Controller" },
+};
+
+static struct snd_soc_card *sun20i_d1_codec_create_card(struct device *dev)
+{
+	struct snd_soc_card *card;
+	int ret;
+
+	card = devm_kzalloc(dev, sizeof(*card), GFP_KERNEL);
+	if (!card)
+		return ERR_PTR(-ENOMEM);
+
+	card->dai_link = sun4i_codec_create_link(dev, &card->num_links);
+	if (!card->dai_link)
+		return ERR_PTR(-ENOMEM);
+
+	card->dai_link->playback_only = true;
+	card->dai_link->capture_only = false;
+
+	card->dev		= dev;
+	card->owner		= THIS_MODULE;
+	card->name		= "D1 Audio Codec";
+	card->long_name		= "d1-audio-codec";
+	card->driver_name	= "sun4i-codec";
+	/* the H616's card side: Line Out, Speaker (with the PA gpio) */
+	card->controls		= sun50i_h616_card_controls;
+	card->num_controls	= ARRAY_SIZE(sun50i_h616_card_controls);
+	card->dapm_widgets	= sun50i_h616_codec_card_dapm_widgets;
+	card->num_dapm_widgets	= ARRAY_SIZE(sun50i_h616_codec_card_dapm_widgets);
+	card->dapm_routes	= sun20i_d1_codec_card_routes;
+	card->num_dapm_routes	= ARRAY_SIZE(sun20i_d1_codec_card_routes);
+	card->fully_routed	= true;
+
+	ret = snd_soc_of_parse_audio_routing(card, "allwinner,audio-routing");
+	if (ret)
+		dev_warn(dev, "failed to parse audio-routing: %d\n", ret);
+
+	return card;
+};
+
 static const struct snd_soc_dapm_widget suniv_codec_card_dapm_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone", NULL),
 	SND_SOC_DAPM_LINE("Line In", NULL),
@@ -2128,6 +2254,14 @@ static const struct regmap_config sun50i_h616_codec_regmap_config = {
 	.reg_stride	= 4,
 	.val_bits	= 32,
 	.max_register	= SUN50I_H616_DAC_AC_RAMP_REG,
+	.cache_type	= REGCACHE_NONE,
+};
+
+static const struct regmap_config sun20i_d1_codec_regmap_config = {
+	.reg_bits	= 32,
+	.reg_stride	= 4,
+	.val_bits	= 32,
+	.max_register	= SUN20I_D1_RAMP_REG,
 	.cache_type	= REGCACHE_NONE,
 };
 
@@ -2241,6 +2375,17 @@ static const struct sun4i_codec_quirks sun50i_h616_codec_quirks = {
 	.dma_max_burst	= SUN4I_DMA_MAX_BURST,
 };
 
+static const struct sun4i_codec_quirks sun20i_d1_codec_quirks = {
+	.regmap_config	= &sun20i_d1_codec_regmap_config,
+	.codec		= &sun20i_d1_codec_codec,
+	.create_card	= sun20i_d1_codec_create_card,
+	.reg_dac_fifoc	= REG_FIELD(SUN50I_H616_CODEC_DAC_FIFOC, 0, 31),
+	.reg_dac_txdata	= SUN8I_H3_CODEC_DAC_TXDATA,
+	.has_reset	= true,
+	.playback_only	= true,
+	.dma_max_burst	= SUN4I_DMA_MAX_BURST,
+};
+
 static const struct sun4i_codec_quirks suniv_f1c100s_codec_quirks = {
 	.regmap_config	= &suniv_codec_regmap_config,
 	.codec		= &suniv_codec_codec,
@@ -2277,6 +2422,10 @@ static const struct of_device_id sun4i_codec_of_match[] = {
 	{
 		.compatible = "allwinner,sun8i-v3s-codec",
 		.data = &sun8i_v3s_codec_quirks,
+	},
+	{
+		.compatible = "allwinner,sun20i-d1-codec",
+		.data = &sun20i_d1_codec_quirks,
 	},
 	{
 		.compatible = "allwinner,sun50i-h616-codec",

@@ -55,6 +55,15 @@
 #define SUN8I_MIXER_BLEND_CK_CFG(base)		((base) + 0xb4)
 #define SUN8I_MIXER_BLEND_CK_MAX(base, x)	((base) + 0xc0 + 0x04 * (x))
 #define SUN8I_MIXER_BLEND_CK_MIN(base, x)	((base) + 0xe0 + 0x04 * (x))
+
+/*
+ * Colour key between pipes 0 and 1, as measured on the D1/F133 mixer: with
+ * match direction 1 the upper pipe's pixel is shown where it lies inside
+ * [CK_MIN, CK_MAX] in every enabled channel and the lower pipe's elsewhere.
+ * MIN 0x010101 .. MAX 0xffffff therefore makes exactly RGB 0,0,0 clear.
+ */
+#define SUN8I_MIXER_BLEND_CK_CTL_KEY0		(BIT(0) | BIT(1))
+#define SUN8I_MIXER_BLEND_CK_CFG_KEY0_RGB	GENMASK(2, 0)
 #define SUN8I_MIXER_BLEND_OUTCTL(base)		((base) + 0xfc)
 #define SUN50I_MIXER_BLEND_CSC_CTL(base)	((base) + 0x100)
 #define SUN50I_MIXER_BLEND_CSC_COEFF(base, layer, x) \
@@ -203,6 +212,15 @@ struct sun8i_mixer_cfg {
 	unsigned int		de_type;
 	unsigned long		mod_rate;
 	unsigned int		map[6];
+	/*
+	 * Add a cursor plane on the first VI channel, shared with the VI
+	 * overlay plane (one of the two at a time). For mixers whose only
+	 * per-pixel-alpha channel is the primary's UI channel: the UI
+	 * overlay does not blend layers within a channel and DE2 VI layers
+	 * ignore pixel alpha, so the cursor's clear pixels come from the
+	 * blender's colour key instead.
+	 */
+	bool			vi_cursor;
 };
 
 struct sun8i_mixer {
@@ -232,6 +250,18 @@ struct sun8i_layer {
 	int				overlay;
 	struct regmap			*regs;
 	const struct sun8i_layer_cfg	*cfg;
+	/* the other plane on the same hardware layer (VI cursor/overlay) */
+	struct sun8i_layer		*sibling;
+	/* where the shared VI layer rests while neither plane shows */
+	struct sun8i_vi_park		*park;
+};
+
+/* the cursor's largest image: the park buffer holds one */
+#define SUN8I_VI_CURSOR_MAX		64
+
+struct sun8i_vi_park {
+	dma_addr_t	addr;		/* blank, SUN8I_VI_CURSOR_MAX^2 XRGB */
+	unsigned int	w, h, pitch;	/* the cursor's last image */
 };
 
 static inline struct sun8i_layer *

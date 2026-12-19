@@ -15,6 +15,7 @@
 #include <linux/of_graph.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
+#include <linux/sort.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
@@ -251,6 +252,79 @@ int sun8i_mixer_drm_format_to_hw(u32 format, u32 *hw_format)
 	return -EINVAL;
 }
 
+/* What goes to one blender pipe: a plane, or a UI channel's two planes */
+struct sun8i_mixer_unit {
+	struct sun8i_layer	*layer;
+	struct drm_rect		r;
+	unsigned int		zpos;
+	int			id;
+};
+
+static int sun8i_mixer_unit_cmp(const void *a, const void *b)
+{
+	const struct sun8i_mixer_unit *ua = a, *ub = b;
+
+	if (ua->zpos != ub->zpos)
+		return ua->zpos < ub->zpos ? -1 : 1;
+	return ua->id - ub->id;
+}
+
+static struct drm_plane_state *
+sun8i_mixer_plane_state(struct drm_atomic_commit *state,
+			struct drm_plane *plane)
+{
+	struct drm_plane_state *s = drm_atomic_get_new_plane_state(state,
+								   plane);
+
+	return s ?: plane->state;
+}
+
+static void sun8i_mixer_rect_union(struct drm_rect *r,
+				   const struct drm_rect *o)
+{
+	r->x1 = min(r->x1, o->x1);
+	r->y1 = min(r->y1, o->y1);
+	r->x2 = max(r->x2, o->x2);
+	r->y2 = max(r->y2, o->y2);
+}
+
+/*
+ * The overlay window of the UI channel of @layer (its layer 0): with its
+ * layer 1 (@pair) on, the box @box around the two, each layer at its
+ * place in it (the uncovered rest is clear); else layer 0's own size.
+ */
+static void sun8i_mixer_ui_pair_place(struct sun8i_layer *layer,
+				      struct drm_plane_state *first,
+				      struct drm_plane_state *pair,
+				      const struct drm_rect *box)
+{
+	u32 ch_base = sun8i_channel_base(layer);
+	struct drm_plane_state *s;
+	int i;
+
+	if (!pair) {
+		regmap_write(layer->regs,
+			     SUN8I_MIXER_CHAN_UI_LAYER_COORD(ch_base, 0), 0);
+		regmap_write(layer->regs, SUN8I_MIXER_CHAN_UI_OVL_SIZE(ch_base),
+			     SUN8I_MIXER_SIZE(drm_rect_width(&first->src) >> 16,
+					      drm_rect_height(&first->src) >> 16));
+		return;
+	}
+
+	regmap_write(layer->regs, SUN8I_MIXER_CHAN_UI_OVL_SIZE(ch_base),
+		     SUN8I_MIXER_SIZE(drm_rect_width(box),
+				      drm_rect_height(box)));
+	for (i = 0; i < 2; i++) {
+		s = i ? pair : first;
+		if (!s)
+			continue;
+		regmap_write(layer->regs,
+			     SUN8I_MIXER_CHAN_UI_LAYER_COORD(ch_base, i),
+			     SUN8I_MIXER_COORD(s->dst.x1 - box->x1,
+					       s->dst.y1 - box->y1));
+	}
+}
+
 static void sun8i_mixer_commit(struct sunxi_engine *engine,
 			       struct drm_crtc *crtc,
 			       struct drm_atomic_commit *state)
@@ -258,57 +332,92 @@ static void sun8i_mixer_commit(struct sunxi_engine *engine,
 	struct sun8i_mixer *mixer = engine_to_sun8i_mixer(engine);
 	u32 bld_base = sun8i_blender_base(mixer);
 	struct regmap *bld_regs = sun8i_blender_regmap(mixer);
+	struct sun8i_mixer_unit units[8];
 	struct drm_plane_state *plane_state;
 	struct drm_plane *plane;
 	u32 route = 0, pipe_en = 0, ck_ctl = 0;
+	int n = 0, pipe;
 
 	DRM_DEBUG_DRIVER("Committing changes\n");
 
 	drm_for_each_plane(plane, state->dev) {
 		struct sun8i_layer *layer = plane_to_sun8i_layer(plane);
-		int w, h, x, y, zpos;
+		struct drm_plane_state *pair_state = NULL;
+		struct sun8i_mixer_unit *u = &units[n];
 		bool enable;
 
 		if (!(plane->possible_crtcs & drm_crtc_mask(crtc)))
 			continue;
 
-		plane_state = drm_atomic_get_new_plane_state(state, plane);
-		if (!plane_state)
-			plane_state = plane->state;
+		/* a UI channel's layer 1 goes with its layer 0 */
+		if (layer->pair && layer->overlay)
+			continue;
 
+		plane_state = sun8i_mixer_plane_state(state, plane);
 		enable = plane_state->crtc && plane_state->visible;
-		zpos = plane_state->normalized_zpos;
-		x = plane_state->dst.x1;
-		y = plane_state->dst.y1;
-		w = drm_rect_width(&plane_state->dst);
-		h = drm_rect_height(&plane_state->dst);
+		if (layer->pair)
+			pair_state = sun8i_mixer_plane_state(state,
+							     &layer->pair->plane);
 
 		DRM_DEBUG_DRIVER("  plane %d: chan=%d ovl=%d en=%d zpos=%d x=%d y=%d w=%d h=%d\n",
 				 plane->base.id, layer->index, layer->overlay,
-				 enable, zpos, x, y, w, h);
+				 enable, plane_state->zpos,
+				 plane_state->dst.x1, plane_state->dst.y1,
+				 drm_rect_width(&plane_state->dst),
+				 drm_rect_height(&plane_state->dst));
 
-		if (!enable)
+		if (pair_state && pair_state->crtc && pair_state->visible) {
+			/* the channel's window: the box around both */
+			u->r = pair_state->dst;
+			if (enable)
+				sun8i_mixer_rect_union(&u->r, &plane_state->dst);
+			sun8i_mixer_ui_pair_place(layer,
+						  enable ? plane_state : NULL,
+						  pair_state, &u->r);
+			enable = true;
+		} else if (!enable) {
 			continue;
+		} else {
+			u->r = plane_state->dst;
+			if (layer->pair)
+				sun8i_mixer_ui_pair_place(layer, plane_state,
+							  NULL, &u->r);
+		}
+
+		u->layer = layer;
+		u->zpos = plane_state->zpos;
+		u->id = plane->base.id;
+		if (++n == ARRAY_SIZE(units))
+			break;
+	}
+
+	/* bottom to top, as drm_atomic_normalize_zpos() orders them */
+	sort(units, n, sizeof(*units), sun8i_mixer_unit_cmp, NULL);
+
+	for (pipe = 0; pipe < n; pipe++) {
+		struct sun8i_layer *layer = units[pipe].layer;
+		const struct drm_rect *r = &units[pipe].r;
 
 		/*
 		 * The VI cursor ignores pixel alpha: key its RGB 0,0,0 pixels
 		 * against the pipe below (it is always on top; with the VI
 		 * overlay off, that is pipe 1 over the primary in pipe 0).
 		 */
-		if (plane->type == DRM_PLANE_TYPE_CURSOR &&
-		    layer->type == SUN8I_LAYER_TYPE_VI && zpos == 1)
+		if (layer->plane.type == DRM_PLANE_TYPE_CURSOR &&
+		    layer->type == SUN8I_LAYER_TYPE_VI && pipe == 1)
 			ck_ctl = SUN8I_MIXER_BLEND_CK_CTL_KEY0;
 
 		/* Route layer to pipe based on zpos */
-		route |= layer->index << SUN8I_MIXER_BLEND_ROUTE_PIPE_SHIFT(zpos);
-		pipe_en |= SUN8I_MIXER_BLEND_PIPE_CTL_EN(zpos);
+		route |= layer->index << SUN8I_MIXER_BLEND_ROUTE_PIPE_SHIFT(pipe);
+		pipe_en |= SUN8I_MIXER_BLEND_PIPE_CTL_EN(pipe);
 
 		regmap_write(bld_regs,
-			     SUN8I_MIXER_BLEND_ATTR_COORD(bld_base, zpos),
-			     SUN8I_MIXER_COORD(x, y));
+			     SUN8I_MIXER_BLEND_ATTR_COORD(bld_base, pipe),
+			     SUN8I_MIXER_COORD(r->x1, r->y1));
 		regmap_write(bld_regs,
-			     SUN8I_MIXER_BLEND_ATTR_INSIZE(bld_base, zpos),
-			     SUN8I_MIXER_SIZE(w, h));
+			     SUN8I_MIXER_BLEND_ATTR_INSIZE(bld_base, pipe),
+			     SUN8I_MIXER_SIZE(drm_rect_width(r),
+					      drm_rect_height(r)));
 	}
 
 	if (mixer->cfg->vi_cursor) {
@@ -346,8 +455,8 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 	unsigned int phy_index;
 	int i;
 
-	/* the planes, the VI cursor, a NULL */
-	planes = devm_kzalloc_objs(drm->dev, *planes, plane_cnt + 2);
+	/* the planes, the VI cursor, the UI pair, a NULL */
+	planes = devm_kzalloc_objs(drm->dev, *planes, plane_cnt + 3);
 	if (!planes)
 		return ERR_PTR(-ENOMEM);
 
@@ -425,6 +534,21 @@ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
 			return ERR_PTR(-ENOMEM);
 		sun8i_vi_layer_share(overlay, cursor, park);
 		planes[plane_cnt] = &cursor->plane;
+	}
+
+	if (mixer->cfg->ui_pair && mixer->cfg->ui_num) {
+		struct sun8i_layer *first, *pair;
+		int i;
+
+		first = plane_to_sun8i_layer(planes[mixer->cfg->vi_num]);
+		pair = sun8i_ui_layer_init_pair(drm, first, plane_cnt);
+		if (IS_ERR(pair)) {
+			dev_err(drm->dev, "Couldn't initialize UI pair plane\n");
+			return ERR_CAST(pair);
+		}
+		for (i = plane_cnt; planes[i]; i++)
+			;
+		planes[i] = &pair->plane;
 	}
 
 	return planes;
@@ -860,6 +984,7 @@ static const struct sun8i_mixer_cfg sun20i_d1_mixer0_cfg = {
 	.ui_num		= 1,
 	.vi_num		= 1,
 	.vi_cursor	= true,
+	.ui_pair	= true,
 };
 
 static const struct sun8i_mixer_cfg sun20i_d1_mixer1_cfg = {

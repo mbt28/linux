@@ -221,6 +221,13 @@ struct sun8i_mixer_cfg {
 	 * blender's colour key instead.
 	 */
 	bool			vi_cursor;
+	/*
+	 * Add a second plane on the first UI channel's layer 1, paired with
+	 * the channel's plane on layer 0: the two share the channel's
+	 * overlay window and blender pipe, so they must not overlap, stack
+	 * as one and are not scaled while both show.
+	 */
+	bool			ui_pair;
 };
 
 struct sun8i_mixer {
@@ -254,6 +261,8 @@ struct sun8i_layer {
 	struct sun8i_layer		*sibling;
 	/* where the shared VI layer rests while neither plane shows */
 	struct sun8i_vi_park		*park;
+	/* the other plane in the same UI channel (layers 0 and 1) */
+	struct sun8i_layer		*pair;
 };
 
 /* the cursor's largest image: the park buffer holds one */

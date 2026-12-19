@@ -484,6 +484,23 @@ static int cedrus_s_fmt_vid_out(struct file *file, void *priv,
 	return cedrus_s_fmt_vid_out_p(cedrus_file2ctx(file), &f->fmt.pix);
 }
 
+static int cedrus_qbuf(struct file *file, void *priv, struct v4l2_buffer *buf)
+{
+	struct cedrus_ctx *ctx = cedrus_file2ctx(file);
+
+	/*
+	 * The OUTPUT queue no longer requires requests because of JPEG:
+	 * keep requiring them for the stateless codecs, which do not
+	 * decode correctly without their per-frame controls.
+	 */
+	if (V4L2_TYPE_IS_OUTPUT(buf->type) &&
+	    ctx->src_fmt.pixelformat != V4L2_PIX_FMT_JPEG &&
+	    !(buf->flags & V4L2_BUF_FLAG_REQUEST_FD))
+		return -EBADR;
+
+	return v4l2_m2m_ioctl_qbuf(file, priv, buf);
+}
+
 const struct v4l2_ioctl_ops cedrus_ioctl_ops = {
 	.vidioc_querycap		= cedrus_querycap,
 
@@ -499,7 +516,7 @@ const struct v4l2_ioctl_ops cedrus_ioctl_ops = {
 
 	.vidioc_reqbufs			= v4l2_m2m_ioctl_reqbufs,
 	.vidioc_querybuf		= v4l2_m2m_ioctl_querybuf,
-	.vidioc_qbuf			= v4l2_m2m_ioctl_qbuf,
+	.vidioc_qbuf			= cedrus_qbuf,
 	.vidioc_dqbuf			= v4l2_m2m_ioctl_dqbuf,
 	.vidioc_prepare_buf		= v4l2_m2m_ioctl_prepare_buf,
 	.vidioc_create_bufs		= v4l2_m2m_ioctl_create_bufs,
@@ -675,7 +692,11 @@ int cedrus_queue_init(void *priv, struct vb2_queue *src_vq,
 	src_vq->lock = &ctx->dev->dev_mutex;
 	src_vq->dev = ctx->dev->dev;
 	src_vq->supports_requests = true;
-	src_vq->requires_requests = true;
+	/*
+	 * A whole JPEG needs no controls, so it may be queued without a
+	 * request; the stateless codecs still need one (cedrus_qbuf).
+	 */
+	src_vq->requires_requests = false;
 
 	ret = vb2_queue_init(src_vq);
 	if (ret)

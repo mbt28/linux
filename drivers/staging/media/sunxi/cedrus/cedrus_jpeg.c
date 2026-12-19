@@ -239,6 +239,21 @@ static int cedrus_jpeg_setup(struct cedrus_ctx *ctx, struct cedrus_run *run)
 		return -EINVAL;
 	}
 
+	/*
+	 * The VEs with tiled output only (the A10 generation, suniv) do not
+	 * downsample to 4:2:0: they turn 4:4:4 into 4:2:2 and leave 4:2:2 as
+	 * it is, whose chroma is twice what the NV12 CAPTURE buffer holds, and
+	 * the engine writes on past its end (seen on the F1C200s: 32 KiB past
+	 * a 256x256 picture). Take only 4:2:0 there.
+	 */
+	if (subsampling != VE_DEC_MPEG_TRIGGER_CHROMA_FMT_420 &&
+	    !cedrus_is_capable(ctx, CEDRUS_CAPABILITY_UNTILED)) {
+		v4l2_err(&dev->v4l2_dev,
+			 "only 4:2:0 JPEGs on this VE (subsampling %06x)\n",
+			 index);
+		return -EINVAL;
+	}
+
 	ctx->codec.jpeg.subsampling = subsampling;
 
 	/* Activate MPEG engine and select JPEG subengine. */

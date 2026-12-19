@@ -1334,6 +1334,15 @@ struct buffer_head *bdev_getblk(struct block_device *bdev, sector_t block,
 {
 	struct buffer_head *bh;
 
+	/*
+	 * Metadata buffers are never movable here. File systems keep some of
+	 * them referenced for as long as they are mounted (exFAT's allocation
+	 * bitmap and boot sector, ext4's and jbd2's superblocks); in a CMA
+	 * area such a page can never be migrated, and the video decoder's
+	 * multi-megabyte buffers then fail with -EBUSY.
+	 */
+	gfp &= ~__GFP_MOVABLE;
+
 	if (gfpflags_allow_blocking(gfp))
 		bh = __find_get_block_nonatomic(bdev, block, size);
 	else

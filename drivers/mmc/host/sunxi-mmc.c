@@ -299,6 +299,7 @@ struct sunxi_mmc_host {
 	/* software timeout for a request the controller never finishes */
 	struct delayed_work timeout_work;
 	unsigned long	timeout_at;
+	unsigned int	lost_idma_irqs;
 
 	/* vqmmc */
 	bool		vqmmc_enabled;
@@ -569,6 +570,9 @@ static irqreturn_t sunxi_mmc_finalize_request(struct sunxi_mmc_host *host)
 	return host->manual_stop_mrq ? IRQ_WAKE_THREAD : IRQ_HANDLED;
 }
 
+/* how soon after DATA_OVER to look whether the IDMAC finished silently */
+#define SUNXI_MMC_IDMA_CHECK	(msecs_to_jiffies(10))
+
 static irqreturn_t sunxi_mmc_irq(int irq, void *dev_id)
 {
 	struct sunxi_mmc_host *host = dev_id;
@@ -604,6 +608,10 @@ static irqreturn_t sunxi_mmc_irq(int irq, void *dev_id)
 		else if ((host->int_sum & SDXC_INTERRUPT_DONE_BIT) &&
 				!host->wait_dma)
 			finalize = true;
+		/* the IDMAC's receive interrupt sometimes never comes */
+		else if ((msk_int & SDXC_DATA_OVER) && host->wait_dma)
+			mod_delayed_work(system_wq, &host->timeout_work,
+					 SUNXI_MMC_IDMA_CHECK);
 	}
 
 	if (msk_int & SDXC_SDIO_INTERRUPT)
@@ -1120,6 +1128,25 @@ static void sunxi_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 	spin_unlock_irqrestore(&host->lock, iflags);
 }
 
+/*
+ * A read has finished in memory when the IDMAC gave every descriptor back
+ * (OWN clear) and moved all bytes between the FIFO and the bus (BBCR).
+ */
+static bool sunxi_mmc_idma_done(struct sunxi_mmc_host *host,
+				struct mmc_data *data)
+{
+	struct sunxi_idma_des *pdes = host->sg_cpu;
+	int i;
+
+	if (!data || (data->flags & MMC_DATA_WRITE))
+		return false;
+	for (i = 0; i < data->sg_len; i++)
+		if (le32_to_cpu(READ_ONCE(pdes[i].config)) &
+		    SDXC_IDMAC_DES0_OWN)
+			return false;
+	return mmc_readl(host, REG_BBCR) >= data->blksz * data->blocks;
+}
+
 static void sunxi_mmc_timeout_work(struct work_struct *work)
 {
 	struct sunxi_mmc_host *host = container_of(to_delayed_work(work),
@@ -1135,18 +1162,54 @@ static void sunxi_mmc_timeout_work(struct work_struct *work)
 		spin_unlock_irqrestore(&host->lock, iflags);
 		return;
 	}
+	if (host->wait_dma && (host->int_sum & SDXC_DATA_OVER) &&
+	    !(host->int_sum & SDXC_INTERRUPT_ERROR_BIT) &&
+	    sunxi_mmc_idma_done(host, mrq->data)) {
+		/*
+		 * The card sent all data and the IDMAC wrote it to memory,
+		 * only its receive interrupt never came (seen on the D1
+		 * under heavy DRAM traffic): end the request normally.
+		 */
+		host->lost_idma_irqs++;
+		dev_info_ratelimited(mmc_dev(host->mmc),
+			"cmd %d: IDMAC receive interrupt missing (%u so far), data complete\n",
+			mrq->cmd->opcode, host->lost_idma_irqs);
+		host->wait_dma = false;
+		ret = sunxi_mmc_finalize_request(host);
+		spin_unlock_irqrestore(&host->lock, iflags);
+
+		if (ret == IRQ_HANDLED)
+			mmc_request_done(host->mmc, mrq);
+		else
+			sunxi_mmc_handle_manual_stop(host->irq, host);
+		return;
+	}
 	if (time_before(jiffies, host->timeout_at)) {
-		/* a later request re-armed it */
-		mod_delayed_work(system_wq, &host->timeout_work,
-				 host->timeout_at - jiffies);
+		unsigned long delay = host->timeout_at - jiffies;
+
+		/* data over: keep looking for the IDMAC to finish */
+		if (host->wait_dma && (host->int_sum & SDXC_DATA_OVER))
+			delay = min(delay, SUNXI_MMC_IDMA_CHECK);
+		/* or a later request re-armed it */
+		mod_delayed_work(system_wq, &host->timeout_work, delay);
 		spin_unlock_irqrestore(&host->lock, iflags);
 		return;
 	}
 
-	dev_err(mmc_dev(host->mmc),
-		"cmd %d: no interrupt, int_sum %08x idst %08x wait_dma %d; ending it with a timeout\n",
-		mrq->cmd->opcode, host->int_sum, mmc_readl(host, REG_IDST),
-		host->wait_dma);
+	{
+		struct sunxi_idma_des *pdes = host->sg_cpu;
+		unsigned int n = mrq->data ? mrq->data->sg_len : 0;
+
+		dev_err(mmc_dev(host->mmc),
+			"cmd %d: no interrupt, int_sum %08x idst %08x wait_dma %d bytes %u/%u/%u (bcntr/cbcr/bbcr) des %u: first %08x last %08x chda %08x cbda %08x; ending it with a timeout\n",
+			mrq->cmd->opcode, host->int_sum,
+			mmc_readl(host, REG_IDST), host->wait_dma,
+			mmc_readl(host, REG_BCNTR), mmc_readl(host, REG_CBCR),
+			mmc_readl(host, REG_BBCR), n,
+			n ? le32_to_cpu(pdes[0].config) : 0,
+			n ? le32_to_cpu(pdes[n - 1].config) : 0,
+			mmc_readl(host, REG_CHDA), mmc_readl(host, REG_CBDA));
+	}
 	/* the driver's own error path, as for a data timeout */
 	host->int_sum |= SDXC_DATA_TIMEOUT;
 	ret = sunxi_mmc_finalize_request(host);

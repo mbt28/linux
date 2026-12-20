@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * F133-B aftermarket CarPlay head unit, factory firmware
+ * "PC23XX-10.26-WM-KL9365-20241119" (Melis RTOS on the SPI NOR).
+ *
+ * Allwinner F133 = D1s: one C906 core, 64 MiB DDR2 in the package.
+ * Pins below come from the factory sys_config.fex (Melis has no device
+ * tree).
+ *
+ * Bring-up stage 1: SD card, USB gadget (console + network) on the OTG
+ * port, USB1 host, I2C3 for the touch controller, backlight on as the
+ * "alive" sign. The 600x1600 MIPI-DSI panel (JD9365-family init in
+ * [mipi_reg], 4 lanes on PD0-PD9) is stage 2.
+ *
+ * Left out on purpose:
+ *  - spi0 (the SPI NOR with the factory firmware): never touched.
+ *  - VBUS on the OTG port only in host mode and only without external 5 V:
+ *    the factory firmware powers that port (Config.ini usb0PowerGpio=103 =
+ *    PB3, port*100+pin), and with an A-to-A cable to a PC both sides would
+ *    drive 5 V into each other. The PHY senses the socket's VBUS on PB2 and
+ *    refuses to switch its own on while it is there.
+ */
+
+/dts-v1/;
+
+#include "sun20i-d1s.dtsi"
+#include "sun20i-common-regulators.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "F133-B CarPlay head unit (PC23XX 10.26in)";
+	compatible = "f133b,headunit", "allwinner,sun20i-d1s";
+
+	aliases {
+		i2c2 = &i2c2;
+		i2c3 = &i2c3;
+		mmc0 = &mmc0;
+		serial1 = &uart1;
+	};
+
+	chosen {
+	};
+
+	/* U-Boot does not add a memory node to the kernel's DT. */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x4000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Kernel log of the previous boot (pstore). Above the kernel
+		 * image (loaded at 0x40200000, ~15 MiB) and below the DT
+		 * (0x42000000): U-Boot never writes here, so a reboot keeps it,
+		 * and the top 28 MiB stay one piece for CMA (the decoder).
+		 * 256 KiB (was 1 MiB, for RAM): one 64 KiB oops/panic record,
+		 * the last 128 KiB of console, 64 KiB of pmsg.
+		 */
+		ramoops@41f00000 {
+			compatible = "ramoops";
+			reg = <0x41f00000 0x40000>;
+			record-size = <0x10000>;
+			console-size = <0x20000>;
+			pmsg-size = <0x10000>;
+		};
+	};
+
+	/* Backlight: enable lcd_bl_en PG15, brightness PWM7 on PD22 at 50 kHz
+	 * (sys_config.fex lcd_pwm_ch 7, lcd_pwm_freq 50000). Held at 100% the
+	 * backlight pulses on USB power, so the top level stays below that. */
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm 7 20000 0>;
+		brightness-levels = <0 255>;
+		num-interpolated-steps = <255>;
+		default-brightness-level = <128>;
+		enable-gpios = <&pio 6 15 GPIO_ACTIVE_HIGH>; /* PG15 */
+	};
+
+	/* The USB socket's 5 V (factory usb0PowerGpio=103: PB3, active high;
+	 * the factory app writes 0 at start). Switched by the PHY: on in host
+	 * mode, off as a gadget. There is no VBUS sense: usbmode decides. */
+	reg_usb0_vbus: usb0-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb0-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&pio 1 3 GPIO_ACTIVE_HIGH>; /* PB3 */
+		enable-active-high;
+	};
+
+	reg_vcc_core: vcc-core {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-core";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		vin-supply = <&reg_vcc>;
+	};
+};
+
+&cpu0 {
+	cpu-supply = <&reg_vcc_core>;
+};
+
+&dcxo {
+	clock-frequency = <24000000>;
+};
+
+/* SD card slot (sys_config.fex [sdc0], card detect [sdc0det_para]) */
+&mmc0 {
+	bus-width = <4>;
+	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>; /* PF6 */
+	disable-wp;
+	vmmc-supply = <&reg_vcc_3v3>;
+	vqmmc-supply = <&reg_vcc_3v3>;
+	pinctrl-0 = <&mmc0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* Wi-Fi module on SDC1 (sys_config.fex [sdc1] PG0-PG5, [wifi_para]
+ * wifi_sdc_id = 1): an SSV6x5x (iComm/South Silicon Valley, SSV6006 HAL)
+ * in the factory Melis kernel. No power or reset pin is named anywhere in
+ * the factory configuration. */
+&mmc1 {
+	bus-width = <4>;
+	non-removable;
+	vmmc-supply = <&reg_vcc_3v3>;
+	vqmmc-supply = <&reg_vcc_3v3>;
+	pinctrl-0 = <&mmc1_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* TWI2 on PE12/PE13: the Apple MFi authentication chip (Config.ini
+ * carplayI2cName=/dev/twi2; sys_config.fex [twi2], pull-ups), for iAP2.
+ * /dev/i2c-2 by the alias above. */
+&i2c2 {
+	pinctrl-0 = <&i2c2_pe12_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&pio {
+	i2c2_pe12_pins: i2c2-pe12-pins {
+		pins = "PE12", "PE13";
+		function = "i2c2";
+		bias-pull-up;
+	};
+
+	pwm7_pd22_pin: pwm7-pd22-pin {
+		pins = "PD22";
+		function = "pwm7";
+	};
+
+	uart1_pg12_pins: uart1-pg12-pins {
+		pins = "PG12", "PG13";
+		function = "uart1";
+		bias-pull-up;	/* as the factory sys_config.fex */
+	};
+};
+
+/* Front-panel MCU (sys_config.fex [uart1], Config.ini mcuSerialName=
+ * /dev/uart1): 115200 8N1, frames 02 80 CMD LEN DATA XOR. It power-cycles
+ * the unit every 152 s unless the SoC keeps talking to it (S01mcu). */
+&uart1 {
+	pinctrl-0 = <&uart1_pg12_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&{/soc} {
+	/*
+	 * The SoC's analog audio codec (line out L/R; the factory
+	 * sys_config [codec]: lineout_vol 26, a speaker amplifier enable
+	 * whose pin is not known yet). Not in the D1s dtsi. Driver:
+	 * sun4i-codec, D1 variant. DMA port 7 both ways, interrupt 41.
+	 *
+	 * The DAC clock can only divide its parents, so both audio PLLs are
+	 * set here: pll-audio0 = 22.5792 MHz (44.1 kHz family), pll-audio1 =
+	 * 3072 MHz, /5 = 614.4 MHz, which the DAC divides by 25 to exactly
+	 * 24.576 MHz (48 kHz). Asking for 614.4 MHz on the PLL itself gave
+	 * 612 MHz and 47812 Hz playback.
+	 */
+	codec: audio-codec@2030000 {
+		compatible = "allwinner,sun20i-d1-codec";
+		reg = <0x2030000 0x1000>;
+		interrupts = <SOC_PERIPHERAL_IRQ(25) IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&ccu CLK_BUS_AUDIO>, <&ccu CLK_AUDIO_DAC>;
+		clock-names = "apb", "codec";
+		resets = <&ccu RST_BUS_AUDIO>;
+		dmas = <&dma 7>, <&dma 7>;
+		dma-names = "rx", "tx";
+		assigned-clocks = <&ccu CLK_PLL_AUDIO0_4X>,
+				  <&ccu CLK_PLL_AUDIO1>,
+				  <&ccu CLK_PLL_AUDIO1_DIV5>;
+		assigned-clock-rates = <90316800>, <3072000000>, <614400000>;
+		allwinner,audio-routing = "Line Out", "LINEOUT";
+		#sound-dai-cells = <0>;
+	};
+};
+
+/* Display: DE2 mixer0 -> TCON-LCD0 -> MIPI DSI (4 lanes, PD0-PD9) ->
+ * 600x1600 panel (factory [lcd0]/[mipi_reg]). The panel sits portrait in a
+ * landscape unit; "rotation" lets fbcon and DRM clients turn it. */
+&de {
+	status = "okay";
+};
+
+&mixer0 {
+	status = "okay";
+};
+
+&dphy {
+	status = "okay";
+};
+
+&pwm {
+	pinctrl-0 = <&pwm7_pd22_pin>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&dsi {
+	pinctrl-0 = <&dsi_4lane_pins>;
+	pinctrl-names = "default";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "f133b,he0801a068";
+		reg = <0>;
+		vdd-supply = <&reg_vcc_3v3>;
+		vccio-supply = <&reg_vcc_3v3>;
+		rotation = <90>;
+		/*
+		 * Active area 82.94 x 221.18 mm in the panel's portrait frame
+		 * (221.18 x 82.94 mm as mounted, 1600 x 600). Square pixels of
+		 * 0.13824 mm; the 0.04608 mm horizontal pitch of the data sheet
+		 * is the R/G/B sub-pixel stripe, along the mounted width (order
+		 * not known). DRM keeps whole millimetres: the connector reports
+		 * 83 x 221.
+		 */
+		width-mm = <83>;
+		height-mm = <221>;
+		backlight = <&backlight>;
+	};
+};
+
+/* Touch: Goodix GT927 (product id "927") on TWI3 PG10/PG11 at 0x14, INT
+ * PG7, reset PG8 (sys_config.fex [ctp_para]: ctp_int_port, ctp_wakeup).
+ * Coordinates in the panel's portrait frame; LEHU maps them with its
+ * display rotation. */
+&i2c3 {
+	pinctrl-0 = <&i2c3_pg_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	touchscreen@14 {
+		compatible = "goodix,gt927";
+		reg = <0x14>;
+		interrupt-parent = <&pio>;
+		interrupts = <6 7 IRQ_TYPE_EDGE_FALLING>; /* PG7 */
+		irq-gpios = <&pio 6 7 GPIO_ACTIVE_HIGH>; /* PG7 */
+		reset-gpios = <&pio 6 8 GPIO_ACTIVE_HIGH>; /* PG8 */
+	};
+};
+
+/* The main watchdog. Mainline marks it "reserved" (OpenSBI resets the
+ * system through it); Linux takes it here so that a watchdog the debug SPL
+ * leaves running is fed while the kernel boots, and the
+ * head unit has a watchdog at all. */
+&wdt {
+	status = "okay";
+};
+
+/* OTG port (the one FEL uses, wired to the unit's USB socket). Starts as a
+ * gadget (no ID pin: the PHY falls back to peripheral), the development
+ * link; host mode for a phone is chosen at run time (usbmode script:
+ * EHCI0/OHCI0 bound = host). VBUS enable PB3: see the note at the top. */
+&usb_otg {
+	dr_mode = "otg";
+	status = "okay";
+};
+
+&usbphy {
+	usb0_vbus-supply = <&reg_usb0_vbus>;
+	/* No usb0_vbus_det: the socket's VBUS reaches no pin. PB2 (factory
+	 * usb_det_vbus_gpio) is driven high whatever the cable does
+	 * (measured 2026-11-29 and 2026-12-05, also with the pull-down on),
+	 * and the PHY's own VBUS comparator (ISCR bit 29) reads 0 with a PC's
+	 * 5 V present. Without a sense the PHY reports VBUS valid as a gadget
+	 * and switches PB3 on whenever it goes host, so usbmode only goes
+	 * host when no PC is there: the start-of-frame counter has stopped. */
+	status = "okay";
+};
+
+/* The socket's host controllers (the D1's OTG port has its own EHCI/OHCI
+ * next to the MUSB; the PHY routes the socket to them in host mode). They
+ * move data by DMA, where the MUSB as host copies every packet by CPU:
+ * measured with wired Android Auto, 23 -> 44 % idle together with LEHU's
+ * larger USB transfers (the MUSB alone with those: 37 %). Binding them puts
+ * the PHY in host mode and switches the socket's 5 V on, so their drivers
+ * are modules that usbmode loads and binds only for host. */
+&ehci0 {
+	status = "okay";
+};
+
+&ohci0 {
+	status = "okay";
+};
+
+/* USB1: host */
+&ehci1 {
+	status = "okay";
+};
+
+&ohci1 {
+	status = "okay";
+};

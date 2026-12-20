@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Alientek ATK-DLT113IS development board: the ATK-CLT113IS core board
+ * (Allwinner T113-i, 256/512 MiB DDR3, 4/8 GiB eMMC or 256 MiB SPI NAND)
+ * on the ATK-DLT113IS base board.
+ *
+ * Pin assignments from the base-board schematic ATK-DLT113IS_V1.0 and the
+ * "ATK-CLT113IS core board interface data manual" (stamp-hole pin table).
+ */
+
+/dts-v1/;
+
+#include "sun8i-t113s.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "Alientek ATK-DLT113IS";
+	compatible = "alientek,atk-dlt113is", "allwinner,sun8i-t113i",
+		     "allwinner,sun8i-t113s";
+
+	aliases {
+		ethernet0 = &emac;
+		mmc0 = &mmc0;		/* TF card */
+		mmc1 = &mmc2;		/* eMMC on the core board */
+		rtc0 = &pcf8563;	/* battery-backed; the SoC RTC is not */
+		rtc1 = &rtc;
+		serial0 = &uart0;	/* debug console, CH343G USB-serial */
+		serial1 = &uart1;	/* EXT IO header */
+		serial2 = &uart2;	/* EXT IO header */
+		serial3 = &uart3;	/* RS485_2 (SP3485, automatic direction) */
+		serial4 = &uart4;	/* RS485_1 (SP3485, automatic direction) */
+		serial5 = &uart5;	/* EXT IO header */
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* VCC3V3_CORE / VCC3V3_SYS, SCT2230 buck converters from 12 V */
+	reg_vcc3v3: regulator-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	/* VCC1V8_SYS: pull-up of the LRADC key ladder */
+	reg_vcc1v8: regulator-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&reg_vcc5v>;
+		regulator-always-on;
+	};
+
+	/* VCC5V_SYS: USB host ports, CH334R hub, 4G slot */
+	reg_vcc5v: regulator-5v {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-5v";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+	};
+
+	/*
+	 * BL_PWM (PG10) is PWM3, but mainline 6.18 has no D1/T113 PWM driver:
+	 * on/off only, until it does.
+	 */
+	backlight: backlight {
+		compatible = "gpio-backlight";
+		gpios = <&pio 6 10 GPIO_ACTIVE_HIGH>; /* PG10 BL_PWM */
+		default-on;
+	};
+
+	/*
+	 * 4.3" 480x272 QiaoDian QD43003C0-40 with a GT911 touch controller
+	 * (the panel the Lctech Pi F1C200s used, or Alientek's 4.3" 480x272 RGB
+	 * module), on the 40-pin RGBLCD FPC socket. The
+	 * SoC drives RGB666 on PD0-PD17 (LCD-DATA2-7, 10-15, 18-23); the two
+	 * low bits of each colour are pulled down on the base board.
+	 * LCD_RST (PG11) is the panel's display-on line.
+	 */
+	panel: panel {
+		compatible = "qiaodian,qd43003c0-40";
+		power-supply = <&reg_vcc3v3>;
+		enable-gpios = <&pio 6 11 GPIO_ACTIVE_HIGH>; /* PG11 LCD_RST */
+		backlight = <&backlight>;
+
+		port {
+			panel_in_tcon_lcd0: endpoint {
+				remote-endpoint = <&tcon_lcd0_out_panel>;
+			};
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		/* DS1, green, through an S8050 driver (net SPI1-HOLD) */
+		led-0 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_HEARTBEAT;
+			gpios = <&pio 1 8 GPIO_ACTIVE_HIGH>; /* PB8 */
+			linux,default-trigger = "heartbeat";
+		};
+	};
+
+	soc {
+		/* Not in sunxi-d1s-t113.dtsi (yet): KEYADC, IRQ 77 on the D1 */
+		lradc: keys@2009800 {
+			compatible = "allwinner,sun20i-d1-lradc",
+				     "allwinner,sun50i-r329-lradc";
+			reg = <0x2009800 0x400>;
+			interrupts = <SOC_PERIPHERAL_IRQ(61) IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_LRADC>;
+			resets = <&ccu RST_BUS_LRADC>;
+			status = "disabled";
+		};
+
+		/*
+		 * Composite (CVBS) out on the TV-OUT socket J7: the TVOUT0
+		 * pin is analog-only, so this works next to the RGB or LVDS
+		 * panel. TCON TV0 takes its pixel clock from the encoder,
+		 * which runs at 216 MHz from PLL-VIDEO1 (PLL-VIDEO0 is the
+		 * panel's).
+		 */
+		tve: tv-encoder@5604000 {
+			compatible = "allwinner,sun20i-d1-tv-encoder";
+			reg = <0x5604000 0x4000>, <0x5600000 0x4000>;
+			clocks = <&ccu CLK_BUS_TVE>, <&ccu CLK_TVE>,
+				 <&ccu CLK_BUS_TVE_TOP>;
+			clock-names = "bus", "mod", "top";
+			resets = <&ccu RST_BUS_TVE>, <&ccu RST_BUS_TVE_TOP>;
+			assigned-clocks = <&ccu CLK_PLL_VIDEO1_4X>,
+					  <&ccu CLK_TVE>;
+			assigned-clock-parents = <0>, <&ccu CLK_PLL_VIDEO1>;
+			assigned-clock-rates = <864000000>, <216000000>;
+			nvmem-cells = <&tve_calibration>;
+			nvmem-cell-names = "calibration";
+
+			port {
+				tve_in_tcon_tv0: endpoint {
+					remote-endpoint = <&tcon_tv0_out_tve>;
+				};
+			};
+		};
+	};
+};
+
+&dcxo {
+	clock-frequency = <24000000>;
+};
+
+&de {
+	status = "okay";
+};
+
+/* CAN1 connector, TPT1051V transceiver */
+&can0 {
+	pinctrl-0 = <&can0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* CAN2 connector, TPT1051V transceiver */
+&can1 {
+	pinctrl-0 = <&can1_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&ehci1 {
+	status = "okay";
+};
+
+/* YT8531C gigabit PHY, RGMII on port E */
+&emac {
+	pinctrl-0 = <&rgmii_pe_pins>;
+	pinctrl-names = "default";
+	phy-handle = <&ext_rgmii_phy>;
+	phy-mode = "rgmii-id";
+	status = "okay";
+};
+
+/* RP1 potentiometer on GPADC1; GPADC0 is on the MIPI DSI connector */
+&gpadc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	channel@0 {
+		reg = <0>;
+	};
+
+	channel@1 {
+		reg = <1>;
+	};
+};
+
+/* EXT IO header */
+&i2c0 {
+	pinctrl-0 = <&i2c0_pg12_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* EXT IO header */
+&i2c1 {
+	pinctrl-0 = <&i2c1_pg8_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* Touch panel of the RGB / LVDS / MIPI DSI displays (CT_SCL, CT_SDA) */
+&i2c2 {
+	pinctrl-0 = <&i2c2_pb0_pins>;
+	pinctrl-names = "default";
+	clock-frequency = <100000>;
+	status = "okay";
+
+	touchscreen@5d {
+		compatible = "goodix,gt911";
+		reg = <0x5d>;
+		interrupt-parent = <&pio>;
+		interrupts = <6 0 IRQ_TYPE_EDGE_FALLING>; /* PG0 CT_INT */
+		irq-gpios = <&pio 6 0 GPIO_ACTIVE_HIGH>; /* PG0 CT_INT */
+		reset-gpios = <&pio 6 1 GPIO_ACTIVE_HIGH>; /* PG1 CT_RST */
+		AVDD28-supply = <&reg_vcc3v3>;
+		touchscreen-size-x = <480>;
+		touchscreen-size-y = <272>;
+	};
+};
+
+/* AT8563T RTC; also on the EXT IO header */
+&i2c3 {
+	pinctrl-0 = <&i2c3_pe16_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	pcf8563: rtc@51 {
+		compatible = "nxp,pcf8563";
+		reg = <0x51>;
+		#clock-cells = <0>;
+	};
+};
+
+/* Five keys on a resistor ladder (51K to 1.8 V), voltage at the pin */
+&lradc {
+	vref-supply = <&reg_vcc1v8>;
+	status = "okay";
+
+	button-212 {
+		label = "V+";
+		linux,code = <KEY_VOLUMEUP>;
+		channel = <0>;
+		voltage = <211765>;	/* 6K8 */
+	};
+
+	button-409 {
+		label = "V-";
+		linux,code = <KEY_VOLUMEDOWN>;
+		channel = <0>;
+		voltage = <409091>;	/* 15K */
+	};
+
+	button-592 {
+		label = "MENU";
+		linux,code = <KEY_MENU>;
+		channel = <0>;
+		voltage = <592105>;	/* 25K */
+	};
+
+	button-745 {
+		label = "ENTER";
+		linux,code = <KEY_ENTER>;
+		channel = <0>;
+		voltage = <744828>;	/* 36K */
+	};
+
+	button-882 {
+		label = "HOME";
+		linux,code = <KEY_HOME>;
+		channel = <0>;
+		voltage = <882000>;	/* 49K */
+	};
+};
+
+&mdio {
+	/* PHYAD strapping: RXD3 pulled up, RXCLK and RXDV pulled down */
+	ext_rgmii_phy: ethernet-phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <1>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 10 IRQ_TYPE_LEVEL_LOW>; /* PE10 GMAC_INT */
+		reset-gpios = <&pio 6 14 GPIO_ACTIVE_LOW>; /* PG14 GMAC_RSTn_L */
+		reset-assert-us = <10000>;
+		reset-deassert-us = <30000>;
+	};
+};
+
+/* TF card */
+&mmc0 {
+	pinctrl-0 = <&mmc0_pins>;
+	pinctrl-names = "default";
+	vmmc-supply = <&reg_vcc3v3>;
+	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>; /* PF6 SDC0-DET */
+	disable-wp;
+	bus-width = <4>;
+	status = "okay";
+};
+
+/* eMMC on the core board (absent on the SPI NAND variant) */
+&mmc2 {
+	pinctrl-0 = <&mmc2_pins>;
+	pinctrl-names = "default";
+	vmmc-supply = <&reg_vcc3v3>;
+	vqmmc-supply = <&reg_vcc3v3>;
+	bus-width = <4>;
+	non-removable;
+	status = "okay";
+};
+
+&ohci1 {
+	status = "okay";
+};
+
+&pio {
+	vcc-pb-supply = <&reg_vcc3v3>;
+	vcc-pc-supply = <&reg_vcc3v3>;
+	vcc-pd-supply = <&reg_vcc3v3>;
+	vcc-pe-supply = <&reg_vcc3v3>;
+	vcc-pf-supply = <&reg_vcc3v3>;
+	vcc-pg-supply = <&reg_vcc3v3>;
+
+	/omit-if-no-ref/
+	i2c0_pg12_pins: i2c0-pg12-pins {
+		pins = "PG12", "PG13";
+		function = "i2c0";
+	};
+
+	/omit-if-no-ref/
+	i2c1_pg8_pins: i2c1-pg8-pins {
+		pins = "PG8", "PG9";
+		function = "i2c1";
+	};
+
+	/omit-if-no-ref/
+	i2c2_pb0_pins: i2c2-pb0-pins {
+		pins = "PB0", "PB1";
+		function = "i2c2";
+	};
+
+	/omit-if-no-ref/
+	i2c3_pe16_pins: i2c3-pe16-pins {
+		pins = "PE16", "PE17";
+		function = "i2c3";
+	};
+
+	/omit-if-no-ref/
+	spi1_pb_pins: spi1-pb-pins {
+		pins = "PB9", "PB10", "PB11", "PB12";
+		function = "spi1";
+	};
+
+	/omit-if-no-ref/
+	uart0_pg17_pins: uart0-pg17-pins {
+		pins = "PG17", "PG18";
+		function = "uart0";
+	};
+
+	/omit-if-no-ref/
+	uart2_pc0_pins: uart2-pc0-pins {
+		pins = "PC0", "PC1";
+		function = "uart2";
+	};
+
+	/omit-if-no-ref/
+	uart4_pg2_pins: uart4-pg2-pins {
+		pins = "PG2", "PG3";
+		function = "uart4";
+	};
+
+	/omit-if-no-ref/
+	uart5_pg4_pins: uart5-pg4-pins {
+		pins = "PG4", "PG5";
+		function = "uart5";
+	};
+};
+
+&sid {
+	/* Composite DAC calibration (low half; the high half is for VGA) */
+	tve_calibration: tve-calibration@2c {
+		reg = <0x2c 0x4>;
+	};
+};
+
+/*
+ * EXT IO header: MOSI PB10, MISO PB9, CLK PB11, CS PB12. Its HOLD pin (PB8)
+ * drives the user LED instead, so the bus runs without HOLD/WP. Disabled:
+ * nothing is fitted; enable it with a client node (e.g. a spidev overlay).
+ */
+&spi1 {
+	pinctrl-0 = <&spi1_pb_pins>;
+	pinctrl-names = "default";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "disabled";
+};
+
+&tcon_lcd0 {
+	pinctrl-0 = <&lcd_rgb666_pins>;
+	pinctrl-names = "default";
+};
+
+&tcon_lcd0_out {
+	/* RGB output = endpoint 0 of port 1 (sun4i_rgb); endpoint 1 is DSI */
+	tcon_lcd0_out_panel: endpoint@0 {
+		reg = <0>;
+		remote-endpoint = <&panel_in_tcon_lcd0>;
+	};
+};
+
+/* The T113 has no HDMI: TCON TV0 drives the TV encoder instead */
+/delete-node/ &tcon_tv0_out_tcon_top_hdmi;
+/delete-node/ &tcon_top_hdmi_in_tcon_tv0;
+
+&tcon_tv0_out {
+	tcon_tv0_out_tve: endpoint {
+		remote-endpoint = <&tve_in_tcon_tv0>;
+	};
+};
+
+&uart0 {
+	pinctrl-0 = <&uart0_pg17_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart1 {
+	pinctrl-0 = <&uart1_pg6_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart2 {
+	pinctrl-0 = <&uart2_pc0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart3 {
+	pinctrl-0 = <&uart3_pb_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart4 {
+	pinctrl-0 = <&uart4_pg2_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart5 {
+	pinctrl-0 = <&uart5_pg4_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/*
+ * USB0 on the Type-C connector. The ID line (PG16, 49K9 pull-up) also
+ * switches the MT9700 VBUS load switch in hardware, so there is no VBUS
+ * GPIO: a Type-C OTG adapter pulls ID low and gets 5 V.
+ */
+/*
+ * The SoC dtsi leaves the watchdog "reserved"; it is the T113's only way
+ * to reset itself, so without it `reboot` halts the board.
+ */
+&wdt {
+	status = "okay";
+};
+
+&usb_otg {
+	dr_mode = "otg";
+	status = "okay";
+};
+
+&usbphy {
+	usb0_id_det-gpios = <&pio 6 16 GPIO_ACTIVE_HIGH>; /* PG16 USB_ID */
+	usb1_vbus-supply = <&reg_vcc5v>;
+	status = "okay";
+};

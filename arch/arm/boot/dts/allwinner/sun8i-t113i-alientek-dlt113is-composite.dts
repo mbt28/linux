@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Alientek ATK-DLT113IS with no panel: the composite output (TV-OUT, J7)
+ * is the only display. Kernel only; U-Boot keeps the RGB device tree.
+ *
+ * TCON LCD0 is off, so the TV TCON is the first TCON and gets mixer 0
+ * (each TCON is paired with the mixer of its index), which has a VI and
+ * a UI channel: two alpha-blended planes. Mixer 1 has only a VI channel.
+ * allwinner,yuv-output makes the VI plane the primary one,
+ * its converter turns RGB into the YCbCr the TV encoder takes, and the
+ * UI plane takes packed YCbCr (AYUV, XYUV8888) as the overlay on top.
+ *
+ * The boot entry using this file forces the composite connector on
+ * (video=Composite-1:...e), since the encoder does not detect a load.
+ */
+
+#include "sun8i-t113i-alientek-dlt113is.dts"
+
+/ {
+	model = "Alientek ATK-DLT113IS (composite)";
+};
+
+/* No panel: drop it and its link, and the LCD TCON */
+/delete-node/ &panel;
+/delete-node/ &tcon_lcd0_out_panel;
+
+&tcon_lcd0 {
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-names;
+	status = "disabled";
+};
+
+&mixer0 {
+	allwinner,yuv-output;
+};
+
+&backlight {
+	status = "disabled";
+};
+
+/* The panel's touch controller is not there either */
+&i2c2 {
+	touchscreen@5d {
+		status = "disabled";
+	};
+};

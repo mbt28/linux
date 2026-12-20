@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Alientek ATK-DLT113IS with a single-link LVDS panel on the 40-pin LVDS
+ * FPC socket instead of the RGB panel. Kernel only; U-Boot keeps the RGB
+ * device tree. LVDS goes through the combo D-PHY.
+ *
+ * LVDS socket (base-board schematic sheet 4):
+ *   1 NC, 2-3 VCC5V_SYS, 4-6 NC, 7 GND, 8/9 D0-/D0+, 10 GND, 11/12 D1-/D1+,
+ *   13 GND, 14/15 D2-/D2+, 16 GND, 17/18 CLK-/CLK+, 19 GND, 20/21 D3-/D3+,
+ *   22 GND, 25 GND, 27 BL_PWM (PG10), 28 CT_RST (PG1), 30 GND,
+ *   33 CT_SDA, 34 CT_SCL, 36 CT_INT (PG0), other pins NC.
+ * Pins 7-22 match the common bare 10.1" 1280x800 40-pin panel, but pins
+ * 2-3 carry 5 V where those panels want 3.3 V: a bare panel needs an
+ * adapter with a 3.3 V regulator and its own backlight driver.
+ *
+ * The panel below is a typical 10.1" 1280x800 24-bit VESA panel
+ * (e.g. Focus LCDs E101RGL1912LB6M350-N): CVT reduced blanking, 71.1 MHz.
+ * Change panel-timing, data-mapping and the size for another panel.
+ */
+
+#include "sun8i-t113i-alientek-dlt113is.dts"
+
+/ {
+	model = "Alientek ATK-DLT113IS (LVDS panel)";
+};
+
+/* LVDS0 data and clock pairs on PD0-PD9 */
+&pio {
+	/omit-if-no-ref/
+	lvds0_pd_pins: lvds0-pd-pins {
+		pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5",
+		       "PD6", "PD7", "PD8", "PD9";
+		function = "lvds0";
+		drive-strength = <30>;
+		bias-disable;
+	};
+};
+
+&panel {
+	compatible = "panel-lvds";
+	/delete-property/ enable-gpios;	/* LCD_RST is not on the LVDS socket */
+	width-mm = <217>;
+	height-mm = <136>;
+	data-mapping = "vesa-24";
+
+	panel-timing {
+		clock-frequency = <71100000>;
+		hactive = <1280>;
+		vactive = <800>;
+		hfront-porch = <48>;
+		hsync-len = <32>;
+		hback-porch = <80>;
+		vfront-porch = <3>;
+		vsync-len = <6>;
+		vback-porch = <14>;
+		de-active = <1>;
+	};
+};
+
+/* Panel-dependent; GT911 modules usually report their own size anyway */
+&i2c2 {
+	touchscreen@5d {
+		touchscreen-size-x = <1280>;
+		touchscreen-size-y = <800>;
+	};
+};
+
+/* LVDS0 goes through the MIPI DSI combo D-PHY on the T113 */
+&tcon_lcd0 {
+	pinctrl-0 = <&lvds0_pd_pins>;
+	phys = <&dphy>;
+	phy-names = "combo-phy";
+};

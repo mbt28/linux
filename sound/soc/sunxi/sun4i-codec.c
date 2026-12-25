@@ -12,7 +12,9 @@
 
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/slab.h>
@@ -343,6 +345,18 @@
 
 #define SUNIV_CODEC_ADC_DBG		(0x4c)
 
+/* Digital processing of the ADC samples: high-pass filter and AGC */
+#define SUNIV_CODEC_ADC_DAP_CTL			(0x70)
+#define SUNIV_CODEC_ADC_DAP_CTL_EN			(31)
+#define SUNIV_CODEC_ADC_DAP_CTL_START			(30)
+#define SUNIV_CODEC_ADC_DAP_LCTL		(0x74)
+#define SUNIV_CODEC_ADC_DAP_RCTL		(0x78)
+#define SUNIV_CODEC_ADC_DAP_CHCTL_AGC_EN		(14)
+#define SUNIV_CODEC_ADC_DAP_CHCTL_HPF_EN		(13)
+#define SUNIV_CODEC_ADC_DAP_CHCTL_NOISE_DET		(12)
+#define SUNIV_CODEC_ADC_DAP_HPFC		(0x90)
+#define SUNIV_CODEC_ADC_DAP_OPT			(0x9c)
+
 struct sun4i_codec {
 	struct device	*dev;
 	struct regmap	*regmap;
@@ -362,7 +376,72 @@ struct sun4i_codec {
 
 	/* Sample rate of each direction, 0 if not configured */
 	unsigned int stream_rate[2];
+
+	/* F1C100s capture high-pass filter; the lock covers its registers */
+	struct mutex hpf_lock;
+	bool hpf_enable;
+	unsigned int hpf_cutoff;	/* index into suniv_codec_hpf_hz */
+	unsigned int hpf_rate;		/* capture rate, 0 when not capturing */
 };
+
+static const unsigned int suniv_codec_hpf_hz[] = {
+	1, 50, 80, 100, 120, 150, 200, 300,
+};
+
+#define SUNIV_CODEC_HPF_DEFAULT		3	/* 100 Hz */
+
+/*
+ * The coefficient is the pole of a first order high-pass filter in 3.24 fixed
+ * point: exp(-w), with w = 2 * pi * cutoff / rate. Four terms of the series
+ * are enough: w stays below 0.24 (300 Hz at 8 kHz).
+ */
+static u32 suniv_codec_hpf_coef(unsigned int cutoff, unsigned int rate)
+{
+	u64 w = div_u64(105414357ULL * cutoff, rate);	/* 2 * pi in 3.24 */
+	u64 w2 = (w * w) >> 24;
+	u64 w3 = (w2 * w) >> 24;
+
+	return BIT(24) - (u32)w + (u32)w2 / 2 - (u32)w3 / 6;
+}
+
+/* Called with hpf_lock held */
+static void suniv_codec_hpf_apply(struct sun4i_codec *scodec)
+{
+	const u32 mask = BIT(SUNIV_CODEC_ADC_DAP_CHCTL_AGC_EN) |
+			 BIT(SUNIV_CODEC_ADC_DAP_CHCTL_HPF_EN) |
+			 BIT(SUNIV_CODEC_ADC_DAP_CHCTL_NOISE_DET);
+	const u32 run = BIT(SUNIV_CODEC_ADC_DAP_CTL_EN) |
+			BIT(SUNIV_CODEC_ADC_DAP_CTL_START);
+
+	if (!scodec->hpf_enable || !scodec->hpf_rate) {
+		regmap_update_bits(scodec->regmap, SUNIV_CODEC_ADC_DAP_CTL,
+				   run, 0);
+		return;
+	}
+
+	/* The AGC and the noise gate are in the same block, and on at reset */
+	regmap_update_bits(scodec->regmap, SUNIV_CODEC_ADC_DAP_LCTL, mask,
+			   BIT(SUNIV_CODEC_ADC_DAP_CHCTL_HPF_EN));
+	regmap_update_bits(scodec->regmap, SUNIV_CODEC_ADC_DAP_RCTL, mask,
+			   BIT(SUNIV_CODEC_ADC_DAP_CHCTL_HPF_EN));
+	regmap_write(scodec->regmap, SUNIV_CODEC_ADC_DAP_HPFC,
+		     suniv_codec_hpf_coef(suniv_codec_hpf_hz[scodec->hpf_cutoff],
+					  scodec->hpf_rate));
+	regmap_update_bits(scodec->regmap, SUNIV_CODEC_ADC_DAP_CTL, run, run);
+}
+
+static void suniv_codec_hpf_set_rate(struct sun4i_codec *scodec,
+				     unsigned int rate)
+{
+	if (!of_device_is_compatible(scodec->dev->of_node,
+				     "allwinner,suniv-f1c100s-codec"))
+		return;
+
+	mutex_lock(&scodec->hpf_lock);
+	scodec->hpf_rate = rate;
+	suniv_codec_hpf_apply(scodec);
+	mutex_unlock(&scodec->hpf_lock);
+}
 
 static void sun4i_codec_start_playback(struct sun4i_codec *scodec)
 {
@@ -465,6 +544,8 @@ static int sun4i_codec_prepare_capture(struct snd_pcm_substream *substream,
 		regmap_update_bits(scodec->regmap, SUN4I_CODEC_DAC_TUNE,
 				   0x3 << 8,
 				   0x1 << 8);
+
+	suniv_codec_hpf_set_rate(scodec, substream->runtime->rate);
 
 	return 0;
 }
@@ -781,6 +862,9 @@ static void sun4i_codec_shutdown(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct sun4i_codec *scodec = snd_soc_card_get_drvdata(rtd->card);
+
+	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+		suniv_codec_hpf_set_rate(scodec, 0);
 
 	scodec->stream_rate[substream->stream] = 0;
 	clk_disable_unprepare(scodec->clk_module);
@@ -1470,6 +1554,81 @@ static const DECLARE_TLV_DB_RANGE(suniv_codec_mic_gain_scale,
 	1, 7, TLV_DB_SCALE_ITEM(2400, 300, 0),
 );
 
+static const char * const suniv_codec_hpf_cutoff_text[] = {
+	"1 Hz", "50 Hz", "80 Hz", "100 Hz", "120 Hz", "150 Hz", "200 Hz",
+	"300 Hz",
+};
+
+static_assert(ARRAY_SIZE(suniv_codec_hpf_cutoff_text) ==
+	      ARRAY_SIZE(suniv_codec_hpf_hz));
+
+static SOC_ENUM_SINGLE_EXT_DECL(suniv_codec_hpf_cutoff_enum,
+				suniv_codec_hpf_cutoff_text);
+
+static struct sun4i_codec *suniv_codec_from_kcontrol(struct snd_kcontrol *kcontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+
+	return snd_soc_card_get_drvdata(component->card);
+}
+
+static int suniv_codec_hpf_switch_get(struct snd_kcontrol *kcontrol,
+				      struct snd_ctl_elem_value *ucontrol)
+{
+	struct sun4i_codec *scodec = suniv_codec_from_kcontrol(kcontrol);
+
+	ucontrol->value.integer.value[0] = scodec->hpf_enable;
+
+	return 0;
+}
+
+static int suniv_codec_hpf_switch_put(struct snd_kcontrol *kcontrol,
+				      struct snd_ctl_elem_value *ucontrol)
+{
+	struct sun4i_codec *scodec = suniv_codec_from_kcontrol(kcontrol);
+	bool enable = ucontrol->value.integer.value[0];
+
+	guard(mutex)(&scodec->hpf_lock);
+
+	if (scodec->hpf_enable == enable)
+		return 0;
+
+	scodec->hpf_enable = enable;
+	suniv_codec_hpf_apply(scodec);
+
+	return 1;
+}
+
+static int suniv_codec_hpf_cutoff_get(struct snd_kcontrol *kcontrol,
+				      struct snd_ctl_elem_value *ucontrol)
+{
+	struct sun4i_codec *scodec = suniv_codec_from_kcontrol(kcontrol);
+
+	ucontrol->value.enumerated.item[0] = scodec->hpf_cutoff;
+
+	return 0;
+}
+
+static int suniv_codec_hpf_cutoff_put(struct snd_kcontrol *kcontrol,
+				      struct snd_ctl_elem_value *ucontrol)
+{
+	struct sun4i_codec *scodec = suniv_codec_from_kcontrol(kcontrol);
+	unsigned int item = ucontrol->value.enumerated.item[0];
+
+	if (item >= ARRAY_SIZE(suniv_codec_hpf_hz))
+		return -EINVAL;
+
+	guard(mutex)(&scodec->hpf_lock);
+
+	if (scodec->hpf_cutoff == item)
+		return 0;
+
+	scodec->hpf_cutoff = item;
+	suniv_codec_hpf_apply(scodec);
+
+	return 1;
+}
+
 static const struct snd_kcontrol_new suniv_codec_codec_widgets[] = {
 	SOC_SINGLE_TLV("DAC Playback Volume", SUN4I_CODEC_DAC_DPC,
 		       SUN4I_CODEC_DAC_DPC_DVOL, 0x3f, 1,
@@ -1499,6 +1658,13 @@ static const struct snd_kcontrol_new suniv_codec_codec_widgets[] = {
 	SOC_SINGLE_TLV("ADC Capture Volume",
 		       SUNIV_CODEC_ADC_ACTL, SUNIV_CODEC_ADC_ADCG,
 		       0x7, 0, suniv_codec_out_mixer_pregain_scale),
+
+	/* High-pass filter of the capture path */
+	SOC_SINGLE_BOOL_EXT("ADC High-Pass Filter Capture Switch", 0,
+			    suniv_codec_hpf_switch_get,
+			    suniv_codec_hpf_switch_put),
+	SOC_ENUM_EXT("ADC High-Pass Filter Cutoff", suniv_codec_hpf_cutoff_enum,
+		     suniv_codec_hpf_cutoff_get, suniv_codec_hpf_cutoff_put),
 };
 
 static const struct snd_soc_dapm_widget suniv_codec_codec_dapm_widgets[] = {
@@ -2334,7 +2500,7 @@ static const struct regmap_config suniv_codec_regmap_config = {
 	.reg_bits	= 32,
 	.reg_stride	= 4,
 	.val_bits	= 32,
-	.max_register	= SUNIV_CODEC_ADC_DBG,
+	.max_register	= SUNIV_CODEC_ADC_DAP_OPT,
 };
 
 struct sun4i_codec_quirks {
@@ -2518,6 +2684,8 @@ static int sun4i_codec_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	scodec->dev = &pdev->dev;
+	mutex_init(&scodec->hpf_lock);
+	scodec->hpf_cutoff = SUNIV_CODEC_HPF_DEFAULT;
 
 	base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(base))

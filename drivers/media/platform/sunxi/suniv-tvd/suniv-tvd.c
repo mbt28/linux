@@ -34,6 +34,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 
 #include <media/v4l2-ctrls.h>
@@ -46,10 +47,12 @@
 
 #define TVD_EN				0x000
 #define TVD_EN_DECODER			BIT(0)
+#define TVD_EN_COMB_3D			BIT(4)
 #define TVD_EN_RESET			GENMASK(12, 8)	/* 0x1f00 of [1], "reset tvd" */
 /* fields of TVD_CLOCK1, TVD_HLOCK2 and TVD_VLOCK2 of [2], gathered */
 #define TVD_MODE			0x008
-#define TVD_MODE_PICTURE		BIT(0)	/* clear: blank output (measured) */
+/* clear for the 3D comb filter; without TVD_EN_COMB_3D the output is blank */
+#define TVD_MODE_COMB_2D		BIT(0)
 /*
  * NTSC colour at the 4.43 MHz subcarrier, as COLOR_STD_NTSC of [2]
  * (measured): without it, NTSC with that subcarrier step locks with
@@ -67,7 +70,7 @@
 #define TVD_MODE_VTOL			GENMASK(26, 24)
 #define TVD_MODE_VTOL_525		0
 #define TVD_MODE_VTOL_625		1
-#define TVD_MODE_MASK			(TVD_MODE_PICTURE | TVD_MODE_NTSC_443 | \
+#define TVD_MODE_MASK			(TVD_MODE_COMB_2D | TVD_MODE_NTSC_443 | \
 					 TVD_MODE_COLOR_STD | TVD_MODE_HTOL | \
 					 TVD_MODE_VTOL)
 /* as TVD_ENHANCE1/2 of [2], in other places */
@@ -93,6 +96,16 @@
 /* both bits, even for one input: with either clear, no input has a signal */
 #define TVD_AFE_EN			0x040
 #define TVD_AFE_EN_INPUTS		GENMASK(9, 8)
+/*
+ * Field memory of the 3D comb filter, TVD_3D_CTL2 to 5 of [2]. It has two
+ * buffers of TVD_3D_SIZE bytes each: 0x050 is the start of the second, not
+ * the end of the first (measured).
+ */
+#define TVD_3D_LATCH			0x048
+#define TVD_3D_LATCH_ARM		0x04040001	/* bits 26 and 18 clear themselves */
+#define TVD_3D_ADDR0			0x04c
+#define TVD_3D_ADDR1			0x050
+#define TVD_3D_SIZE			0x054
 #define TVD_DMA_Y			0x080
 #define TVD_DMA_C			0x084
 #define TVD_DMA_CFG			0x088
@@ -136,15 +149,22 @@
 #define TVD_CORE_CHROMA_358		0x10
 #define TVD_CORE_CHROMA_443		0x1e
 #define TVD_CORE_C_SAMPLE_STEP		0x30
+#define TVD_CORE_COMB			0x70
+#define TVD_CORE_COMB_2D		BIT(6)
+#define TVD_CORE_COMB_3D		BIT(15)
 #define TVD_CORE_HACTIVE		0x80
 #define TVD_CORE_VACTIVE		0x84
 
 #define TVD_MOD_RATE			27000000
 #define TVD_WIDTH			720
 #define TVD_NUM_INPUTS			2
+/* with half of this the picture is wrong (measured) */
+#define TVD_COMB_BUF_SIZE		SZ_1M
 #define TVD_STDS			(V4L2_STD_NTSC_M | V4L2_STD_NTSC_443 | \
 					 V4L2_STD_PAL | V4L2_STD_PAL_M | \
 					 V4L2_STD_PAL_Nc | V4L2_STD_PAL_60)
+
+#define V4L2_CID_SUNIV_TVD_COMB_3D	(V4L2_CID_USER_SUNIV_TVD_BASE + 0)
 
 /* fsc / 27 MHz * 2^32 */
 #define TVD_FSC_NTSC			0x21f07c1f	/* 315 / 88 MHz */
@@ -173,8 +193,8 @@ struct tvd_std {
 
 /*
  * TVD_config() of [1] for composite input, by line count; 0x08, 0x0c and
- * the subcarrier step at 0x30 come with the colour standard. Bit 6 of 0x70
- * keeps the comb filter two-dimensional, which needs no field memory.
+ * the subcarrier step at 0x30 come with the colour standard. 0x70 is for the
+ * two-dimensional comb filter, see tvd_comb_3d_start().
  */
 static const struct tvd_reg tvd_core_525[] = {
 	{ 0x18, 0x00002080 },
@@ -279,6 +299,7 @@ struct suniv_tvd {
 	struct vb2_queue queue;
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *saturation;
+	struct v4l2_ctrl *comb_3d;
 	/* serialises the ioctls, open/release and the power state */
 	struct mutex lock;
 	unsigned int users;
@@ -293,6 +314,10 @@ struct suniv_tvd {
 	struct tvd_buffer *active;	/* being written */
 	struct tvd_buffer *pending;	/* latched at the next frame start */
 	unsigned int sequence;
+
+	/* field memory, allocated while streaming with the 3D comb filter */
+	void *comb_buf;
+	dma_addr_t comb_dma;
 };
 
 static inline void tvd_write(struct suniv_tvd *tvd, u32 reg, u32 val)
@@ -357,7 +382,7 @@ static void tvd_setup_decoder(struct suniv_tvd *tvd)
 	tvd_write(tvd, TVD_ADC_INPUT, tvd->input ? TVD_ADC_INPUT_TVIN1 : 0);
 	tvd_write(tvd, TVD_ADC_CFG, TVD_ADC_CFG_INIT);
 
-	tvd_update(tvd, TVD_MODE, TVD_MODE_MASK, TVD_MODE_PICTURE | std->mode);
+	tvd_update(tvd, TVD_MODE, TVD_MODE_MASK, TVD_MODE_COMB_2D | std->mode);
 	tvd_write(tvd, TVD_C_SAMPLE_STEP, std->c_sample_step);
 	tvd_write(tvd, TVD_WINDOW, std->window);
 	tvd_write(tvd, TVD_CORE(TVD_CORE_MODE), std->core_mode);
@@ -567,11 +592,54 @@ static void tvd_return_buffers(struct suniv_tvd *tvd,
 	spin_unlock_irqrestore(&tvd->qlock, flags);
 }
 
+/*
+ * The 3D comb filter separates luma and chroma by comparing frames. That
+ * removes the false colour the 2D filter leaves on fine detail, but only
+ * where the picture does not move, and it takes 2 MiB: it is off by default.
+ */
+static int tvd_comb_3d_start(struct suniv_tvd *tvd)
+{
+	tvd->comb_buf = dma_alloc_coherent(tvd->dev, 2 * TVD_COMB_BUF_SIZE,
+					   &tvd->comb_dma, GFP_KERNEL);
+	if (!tvd->comb_buf)
+		return -ENOMEM;
+
+	tvd_write(tvd, TVD_3D_ADDR0, tvd->comb_dma);
+	tvd_write(tvd, TVD_3D_ADDR1, tvd->comb_dma + TVD_COMB_BUF_SIZE);
+	tvd_write(tvd, TVD_3D_SIZE, TVD_COMB_BUF_SIZE);
+	tvd_write(tvd, TVD_3D_LATCH, TVD_3D_LATCH_ARM);
+	tvd_update(tvd, TVD_CORE(TVD_CORE_COMB),
+		   TVD_CORE_COMB_2D | TVD_CORE_COMB_3D, TVD_CORE_COMB_3D);
+	tvd_update(tvd, TVD_MODE, TVD_MODE_COMB_2D, 0);
+	tvd_update(tvd, TVD_EN, TVD_EN_COMB_3D, TVD_EN_COMB_3D);
+
+	return 0;
+}
+
+/* The field memory stays in use for a frame: free it only after a delay */
+static void tvd_comb_3d_stop(struct suniv_tvd *tvd)
+{
+	tvd_update(tvd, TVD_EN, TVD_EN_COMB_3D, 0);
+	tvd_update(tvd, TVD_MODE, TVD_MODE_COMB_2D, TVD_MODE_COMB_2D);
+	tvd_update(tvd, TVD_CORE(TVD_CORE_COMB),
+		   TVD_CORE_COMB_2D | TVD_CORE_COMB_3D, TVD_CORE_COMB_2D);
+}
+
 static int tvd_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct suniv_tvd *tvd = vb2_get_drv_priv(q);
 	unsigned long flags;
 	u32 cfg;
+	int ret;
+
+	if (tvd->comb_3d->val) {
+		ret = tvd_comb_3d_start(tvd);
+		if (ret) {
+			tvd_return_buffers(tvd, VB2_BUF_STATE_QUEUED);
+			return ret;
+		}
+	}
+	v4l2_ctrl_grab(tvd->comb_3d, true);
 
 	tvd_write(tvd, TVD_DMA_SIZE,
 		  FIELD_PREP(TVD_DMA_SIZE_LINES, tvd->fmt.height / 2) |
@@ -604,8 +672,17 @@ static void tvd_stop_streaming(struct vb2_queue *q)
 	tvd_update(tvd, TVD_DMA_CFG, TVD_DMA_CFG_EN, 0);
 	tvd_write(tvd, TVD_IRQ_STATUS, ~0);
 	synchronize_irq(tvd->irq);
+	if (tvd->comb_buf)
+		tvd_comb_3d_stop(tvd);
 	/* let a frame in flight finish */
 	msleep(50);
+
+	if (tvd->comb_buf) {
+		dma_free_coherent(tvd->dev, 2 * TVD_COMB_BUF_SIZE,
+				  tvd->comb_buf, tvd->comb_dma);
+		tvd->comb_buf = NULL;
+	}
+	v4l2_ctrl_grab(tvd->comb_3d, false);
 
 	tvd_return_buffers(tvd, VB2_BUF_STATE_ERROR);
 }
@@ -653,6 +730,9 @@ static int tvd_s_ctrl(struct v4l2_ctrl *ctrl)
 		tvd_update(tvd, TVD_ENHANCE2, TVD_ENHANCE2_HUE,
 			   FIELD_PREP(TVD_ENHANCE2_HUE, (u8)ctrl->val));
 		break;
+	case V4L2_CID_SUNIV_TVD_COMB_3D:
+		/* taken by tvd_start_streaming() */
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -664,11 +744,20 @@ static const struct v4l2_ctrl_ops tvd_ctrl_ops = {
 	.s_ctrl = tvd_s_ctrl,
 };
 
+static const struct v4l2_ctrl_config tvd_ctrl_comb_3d = {
+	.ops = &tvd_ctrl_ops,
+	.id = V4L2_CID_SUNIV_TVD_COMB_3D,
+	.name = "Comb Filter 3D",
+	.type = V4L2_CTRL_TYPE_BOOLEAN,
+	.max = 1,
+	.step = 1,
+};
+
 static int tvd_init_ctrls(struct suniv_tvd *tvd)
 {
 	struct v4l2_ctrl_handler *hdl = &tvd->ctrls;
 
-	v4l2_ctrl_handler_init(hdl, 5);
+	v4l2_ctrl_handler_init(hdl, 6);
 	v4l2_ctrl_new_std(hdl, &tvd_ctrl_ops, V4L2_CID_BRIGHTNESS,
 			  0, 255, 1, 0x20);
 	v4l2_ctrl_new_std(hdl, &tvd_ctrl_ops, V4L2_CID_CONTRAST,
@@ -680,6 +769,7 @@ static int tvd_init_ctrls(struct suniv_tvd *tvd)
 			  -128, 127, 1, 0);
 	v4l2_ctrl_new_std(hdl, &tvd_ctrl_ops, V4L2_CID_SHARPNESS,
 			  0, 255, 1, 0x20);
+	tvd->comb_3d = v4l2_ctrl_new_custom(hdl, &tvd_ctrl_comb_3d, NULL);
 	if (hdl->error)
 		return hdl->error;
 	tvd->v4l2_dev.ctrl_handler = hdl;

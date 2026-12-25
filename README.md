@@ -46,7 +46,8 @@ kernel. Each step also drops the patches mainline has merged by then.
 - [docs/testing.md](docs/testing.md): how changes are tested before they are used or sent
 - [docs/upstream.md](docs/upstream.md): the 22 series, what mainline has merged meanwhile, and what is left before sending
 - [docs/patches.md](docs/patches.md): porting the 6.18 product patches: which a series replaces, which are ported, which are not
-- Boards:
+- Boards, each with a table of every hardware block, its driver and its
+  support status:
   - [Lctech Pi F1C200s](docs/boards/lctech-pi-f1c200s.md)
   - [Alientek ATK-DLT113IS](docs/boards/alientek-dlt113is.md)
   - [F133-B head unit](docs/boards/f133b-headunit.md)

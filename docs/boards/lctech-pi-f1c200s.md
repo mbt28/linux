@@ -12,18 +12,46 @@
 
 ## Hardware blocks and their drivers
 
-| Block | Driver | Notes |
-|---|---|---|
-| Display: TCON, frontend (DEFE), backend (DEBE) | `sun4i-drm` | Panel, hardware cursor, writeback, palette layers, colour key, COLOR_ENCODING/RANGE |
-| TV encoder | `sun4i_tv` | Composite out in NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p and 288p; monochrome on `sunxi-7.4` (not tested yet) |
-| TV decoder | `suniv-tvd` | Composite in (reverse camera). No 3D comb filter: with it on (6.18 driver), the page cache was corrupted |
-| Video engine (VE, revision 0x1663) | `cedrus` | MPEG-1/2/4, H.263, Sorenson Spark, H.264, JPEG decode, JPEG encode, rotation |
-| De-interlacer | `suniv-di` | Module clock 148.5 MHz (at 297 MHz it puts stray pixels on the interpolated lines) |
-| Audio codec | `sun4i-codec` | One DAC, one mono ADC; playback and capture share PLL_AUDIO, so both directions stay in one clock family (44.1 or 48 kHz) |
-| USB OTG (MUSB) | `musb-sunxi` | Host mode. 3 TX + 3 RX endpoints. PIO only: the DMA path breaks wired CarPlay |
-| SPI1 | `spi-sun6i` | ESP32 Wi-Fi (ESP-Hosted) |
-| UART0 | `8250` | ESP32 Bluetooth (HCI) |
-| SPI0 | `spi-sun6i` | On-board SPI NAND |
+What the chip can do comes from the F1C200s User Manual V1.2. The rest was
+checked against v7.4 and `sunxi-7.4` on 2026-12-25. The tests ran on
+v7.4-rc7 or earlier; v7.4 itself has not booted on this board yet.
+
+- **Mainline:** the first mainline release that has the block for this
+  chip, driver and device tree. "No" means only our branch has it, or
+  nobody does; the status tells which.
+- **Status** is about `sunxi-7.4` and this board:
+  - Tested: what the board uses of it works
+  - Partial: part of it works; the notes say what does not
+  - Not tested: driver and device tree are there, nobody has tried it
+  - Missing: no driver for this chip, or no device tree node
+
+| Block | What the hardware can do | Driver | Mainline | Status | Notes |
+|---|---|---|---|---|---|
+| CPU | ARM926EJ-S | `cpufreq-dt` | CPU 5.0, no OPPs | Tested | 408-792 MHz table is product only, see CPU speed |
+| Clocks and resets (CCU) | 6 PLLs, gates and resets for every block | `ccu-suniv-f1c100s` | 5.0 | Tested | The CSI clock is defined at 0x120; the manual has it at 0x134 (0x120 is the TV encoder clock). Also wrong in mainline |
+| DMA | 4 normal + 4 dedicated channels | `sun4i-dma` | 6.14 | Tested | Interrupt bit fix in series 02 |
+| Timers, watchdog | 3 timers, watchdog up to 16 s | `timer-sun4i`, `sunxi_wdt` | 5.0 | Tested | The watchdog does the reboot |
+| Panel output (TCON) | RGB 24/18/16-bit up to 1280x720@60; serial RGB, CCIR656, i80; dithering | `sun4i-drm` | No | Partial | Tested: 16-bit RGB at 800x480. Missing: serial RGB, CCIR656 and i80 |
+| Display backend (DEBE) | 4 layers up to 2048x2048, alpha, colour key, palette, hardware cursor, write-back | `sun4i-drm` | No | Tested | Colour encoding and range too |
+| Display frontend (DEFE) | Scaling 1/16x to 32x, YUV input, write-back | `sun4i-drm` | No | Tested | Also a memory-to-memory scaler (series 18) |
+| De-interlacer | NV12 up to 720x576 | `suniv-di` | No | Tested | Module clock 148.5 MHz; at 297 MHz it puts stray pixels on the interpolated lines |
+| Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p, 288p. Monochrome written, not tested. No plug detection |
+| Composite in (TV decoder) | 2 inputs, NTSC and PAL, 3D comb filter | `suniv-tvd` | No | Tested | The reverse camera. 3D comb filter off on purpose: with the 6.18 driver it corrupted the page cache |
+| Video engine (0x1663) | Decodes MPEG-1/2/4, H.263, H.264, JPEG; encodes JPEG | `cedrus` | No | Tested | All of these, plus Sorenson Spark and rotation. JPEG encoder and rotation are built from register traces |
+| Camera input (CSI) | 8-bit parallel, CCIR656 | `sun4i-csi` | No | Missing | The register layout matches the driver. Needs a variant, a device tree node and the clock fix above |
+| Audio codec | Stereo DAC up to 192 kHz, one mono ADC; microphone, line and FM inputs; AGC | `sun4i-codec` | 6.14 | Partial | Tested: headphone output, microphone. Line and FM inputs not tested; no AGC or high-pass filter. Both directions share one clock family (44.1 or 48 kHz) |
+| I2S/PCM | 2 channels in and out, 16-24 bit, up to 192 kHz | `sun4i-i2s` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
+| S/PDIF out (OWA) | Transmitter only, 16-24 bit | `sun4i-spdif` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
+| USB OTG | High speed, host or device, 3 TX + 3 RX endpoints | `musb-sunxi` | 6.4 | Tested | Host mode. PIO only: DMA was slower and broke wired CarPlay |
+| SD/MMC | 2 controllers: SD 2.0, SDIO 2.0, eMMC 4.41 | `sunxi-mmc` | 5.19 | Partial | Tested: SD card on MMC0. MMC1 not tested |
+| SPI | 2 controllers, controller or target | `spi-sun6i` | 5.19 | Tested | SPI0: on-board NAND. SPI1: ESP32 Wi-Fi, with DMA (series 03). No target mode |
+| UART | 3, with DMA; IrDA | `8250_dw` | 5.0 | Partial | Tested: UART1 (console), UART0 (ESP32 Bluetooth). UART2 not tested. No DMA in the device tree, no IrDA |
+| I2C (TWI) | 3, up to 400 kbit/s, controller or target | `i2c-mv64xxx` | 6.2 | Partial | Tested: I2C0 (touch controller). The others not tested. No target mode |
+| PWM | 2 channels, up to 24 MHz | `pwm-sun4i` | 6.2 | Partial | Tested: PWM1 on PE6 (backlight). PWM0 not tested |
+| Infrared receiver (CIR) | Remote controls | `sunxi-cir` | 6.2 | Not tested | - |
+| Key ADC | 6-bit, for resistor-ladder keys | `sun4i-lradc-keys` | 6.2 | Not tested | - |
+| Touch ADC (TP) | 4-wire resistive touch, 12-bit ADC | `sun4i-ts` | No | Missing | The register layout matches the A31 variant, without a temperature sensor. The touch on this board is a GT911 on I2C |
+| RSB | Two-wire bus up to 20 MHz, for power chips | `sunxi-rsb` | No | Missing | Resembles the A23 variant. Nothing on this board uses it |
 
 ## Facts the drivers depend on
 

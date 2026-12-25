@@ -650,6 +650,7 @@ static const struct musb_platform_ops sunxi_musb_ops = {
 };
 
 #define SUNXI_MUSB_RAM_BITS	11
+#define SUNIV_MUSB_RAM_BITS	9
 
 /* Allwinner OTG supports up to 5 endpoints */
 static const struct musb_fifo_cfg sunxi_musb_mode_cfg_5eps[] = {
@@ -677,14 +678,18 @@ static const struct musb_fifo_cfg sunxi_musb_mode_cfg_4eps[] = {
 	MUSB_EP_FIFO_SINGLE(4, FIFO_RX, 512),
 };
 
-/* The F1C100s has TX endpoints 1-3 and RX endpoints 1-3 only. */
+/*
+ * The F1C100s has TX endpoints 1-3 and RX endpoints 1-3 only, and 2 KiB of
+ * FIFO RAM. Endpoint 0 takes the first 64 bytes. That leaves room for three
+ * FIFOs of 512 bytes; the others are for interrupt endpoints.
+ */
 static const struct musb_fifo_cfg sunxi_musb_mode_cfg_3eps[] = {
 	MUSB_EP_FIFO_SINGLE(1, FIFO_TX, 512),
 	MUSB_EP_FIFO_SINGLE(1, FIFO_RX, 512),
-	MUSB_EP_FIFO_SINGLE(2, FIFO_TX, 512),
+	MUSB_EP_FIFO_SINGLE(2, FIFO_TX, 128),
 	MUSB_EP_FIFO_SINGLE(2, FIFO_RX, 512),
-	MUSB_EP_FIFO_SINGLE(3, FIFO_TX, 512),
-	MUSB_EP_FIFO_SINGLE(3, FIFO_RX, 512),
+	MUSB_EP_FIFO_SINGLE(3, FIFO_TX, 128),
+	MUSB_EP_FIFO_SINGLE(3, FIFO_RX, 128),
 };
 
 static const struct musb_hdrc_config sunxi_musb_hdrc_config_5eps = {
@@ -714,7 +719,7 @@ static const struct musb_hdrc_config sunxi_musb_hdrc_config_3eps = {
 	.dyn_fifo	= true,
 	/* Two FIFOs per endpoint, plus ep_0. */
 	.num_eps	= (ARRAY_SIZE(sunxi_musb_mode_cfg_3eps) / 2) + 1,
-	.ram_bits	= SUNXI_MUSB_RAM_BITS,
+	.ram_bits	= SUNIV_MUSB_RAM_BITS,
 };
 
 static int sunxi_musb_probe(struct platform_device *pdev)

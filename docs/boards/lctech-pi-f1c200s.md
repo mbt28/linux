@@ -4,19 +4,18 @@
 - **Panel:** 5.0" 800x480 EastRising ER-TFT050-6, 16-bit RGB565, GT911
   touch.
 - **Device tree:** in tree. `suniv-f1c200s-lctech-pi.dts` is the bare
-  board (upstream); `suniv-f1c200s-lctech-pi-lehu.dts` on `f1c200s` is the
-  head unit.
-- **Branch:** `f1c200s` (7.4), board-tested with LEHU on 2026-12-19. The
-  images in use today still run 6.18 from the OS repo's patch folders,
-  which are not in this repo. [patches.md](../patches.md) says what
-  happens to each of those patches.
+  board (upstream); `suniv-f1c200s-lctech-pi-lehu.dts` is the head unit.
+- **Branch:** `f1c200s` (v7.4-rc7), board-tested with LEHU on 2026-12-19 and
+  built by LEHU-OS. `sunxi-7.4` has the same patches on v7.4 and replaces
+  it after a board test. [patches.md](../patches.md) says what happened to
+  the patches of the 6.18 kernel.
 
 ## Hardware blocks and their drivers
 
 | Block | Driver | Notes |
 |---|---|---|
 | Display: TCON, frontend (DEFE), backend (DEBE) | `sun4i-drm` | Panel, hardware cursor, writeback, palette layers, colour key, COLOR_ENCODING/RANGE |
-| TV encoder | `sun4i_tv` | Composite out in NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p and 288p |
+| TV encoder | `sun4i_tv` | Composite out in NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p and 288p; monochrome on `sunxi-7.4` (not tested yet) |
 | TV decoder | `suniv-tvd` | Composite in (reverse camera). No 3D comb filter: with it on (6.18 driver), the page cache was corrupted |
 | Video engine (VE, revision 0x1663) | `cedrus` | MPEG-1/2/4, H.263, Sorenson Spark, H.264, JPEG decode, JPEG encode, rotation |
 | De-interlacer | `suniv-di` | Module clock 148.5 MHz (at 297 MHz it puts stray pixels on the interpolated lines) |
@@ -52,15 +51,14 @@ These were measured on the board:
 - **Watermarks:** keep the defaults. Raising `min_free_kbytes` and the
   watermark scale with 28 MiB of CMA keeps about 12 MB free, and kswapd
   then evicts code all the time (it ignores free CMA).
-- **zram:** optional, with its compressed pages kept out of CMA (6.18
-  product patch 0037, to be ported).
+- **zram:** optional, with its compressed pages kept out of CMA.
 - **Swap:** a swap partition on the SD card is the default. Without it,
   CarPlay at connect time thrashed the page cache.
 
 ## CPU speed
 
 `cpufreq-dt` with OPPs from 408 to 792 MHz and the userspace governor
-(6.18 product patch 0035, to be ported). The
+(product patch). The
 core rail is already at 1.2 V, with no software voltage control. 792 MHz
 runs stable on this board but is above the SoC's rating, so the OPP table
 is product only. AHB and APB come from PLL_PERIPH, so changing the CPU

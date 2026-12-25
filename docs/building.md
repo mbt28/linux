@@ -34,16 +34,17 @@ Each board starts from a mainline defconfig. The product options come
 from fragments kept with the OS image build (the LEHU-OS repo; until it
 takes over, mbt28/f1c200s-linux):
 
-| Board | Branch | Defconfig | Fragments (OS repo) | Device tree |
-|---|---|---|---|---|
-| F1C200s | `f1c200s` | `sunxi_defconfig` | `board/lctech/pi-f1c200s/linux.fragment`, `linux-sdcard.fragment` | in tree: `allwinner/suniv-f1c200s-lctech-pi-lehu` |
-| F133-B | `f133b` | `defconfig` | `board/f133b/linux.fragment` | OS repo: `board/f133b/dts/sun20i-f133b-headunit.dts` |
-| DLT113IS | not yet | `sunxi_defconfig` | `board/alientek/dlt113is/linux.fragment` | OS repo: `board/alientek/dlt113is/dts/*.dts` |
+| Board | Defconfig | Fragments | Device tree (`allwinner/`) |
+|---|---|---|---|
+| F1C200s | `sunxi_defconfig` | LEHU-OS: `buildroot/board/lctech-pi-f1c200s/linux.fragment`, `linux-sdcard.fragment` | `suniv-f1c200s-lctech-pi-lehu` |
+| F133-B | `defconfig` | f1c200s-linux: `board/f133b/linux.fragment` | `sun20i-f133b-headunit` |
+| DLT113IS | `sunxi_defconfig` | f1c200s-linux: `board/alientek/dlt113is/linux.fragment` | `sun8i-t113i-alientek-dlt113is`, `-composite`, `-lvds` |
 
-The F1C200s fragments were written for 6.18. On 7.4, check each option
-after `olddefconfig`: options for drivers that came from product patches
-on 6.18 have other names in the upstream series (the TV decoder is
-`VIDEO_SUNIV_TVD`, not `VIDEO_SUN4I_TVD`).
+All of them build from `sunxi-7.4`, which has the device trees.
+
+The F133-B and DLT113IS fragments were written for older kernels. On 7.4,
+check each option after `olddefconfig`: options for drivers that came from
+product patches can have other names in the upstream series.
 
 ```sh
 make O=$B ARCH=$A CROSS_COMPILE=$X <defconfig>
@@ -55,7 +56,7 @@ After `olddefconfig`, check that every option in the fragments made it
 into `$B/.config`. Kconfig silently drops an option whose dependencies
 are not met, and options are renamed between kernel versions.
 
-## Lctech Pi F1C200s (`f1c200s`)
+## Lctech Pi F1C200s
 
 ```sh
 B=../build-f1c A=arm X=arm-linux-gnueabi-
@@ -75,26 +76,20 @@ board, as upstream has it.
 - **CMA:** the kernel's own CMA size is 24 MiB. U-Boot's boot command
   raises it to 28 MiB with `cma=28M`.
 
-## Alientek ATK-DLT113IS (not in this repo yet)
-
-Its kernel is still 6.18 with the patches in the OS repo
-(`patches/linux-dlt113is`). Once it moves to 7.4 as `t113-7.4`:
+## Alientek ATK-DLT113IS
 
 ```sh
 B=../build-t113 A=arm X=arm-linux-gnueabihf-
-cp <OS repo>/board/alientek/dlt113is/dts/*.dts arch/arm/boot/dts/allwinner/
 make O=$B ARCH=$A CROSS_COMPILE=$X -j4 zImage modules \
-    allwinner/sun8i-t113i-alientek-dlt113is.dtb
+    allwinner/sun8i-t113i-alientek-dlt113is.dtb \
+    allwinner/sun8i-t113i-alientek-dlt113is-composite.dtb \
+    allwinner/sun8i-t113i-alientek-dlt113is-lvds.dtb
 ```
 
-The board device trees are not part of this repo yet. They include the
-mainline `arm/allwinner/sun8i-t113s.dtsi`.
-
-## F133-B head unit (`f133b`)
+## F133-B head unit
 
 ```sh
 B=../build-f133b A=riscv X=riscv64-linux-gnu-
-cp <OS repo>/board/f133b/dts/sun20i-f133b-headunit.dts arch/riscv/boot/dts/allwinner/
 make O=$B ARCH=$A CROSS_COMPILE=$X -j4 Image modules \
     allwinner/sun20i-f133b-headunit.dtb
 # $B/arch/riscv/boot/Image

@@ -1,9 +1,9 @@
 # Porting the product patches
 
-The images in use today build 6.18 kernels from patch folders in the OS
+The product kernels before 7.4 were built from patch folders in the OS
 build repo (mbt28/f1c200s-linux). Those kernels are not in this repo.
-This page says, for each of those patches, what happens to it on the way
-to 7.4:
+This page says what happened to each of those patches on the way to
+`sunxi-7.4`. The port is done: the patches marked "port" below are in it.
 - **replaced:** an upstream series here does the same, in a newer,
   reviewed form. The patch is not ported.
 - **port:** product only; ported onto the work branch, rewritten where
@@ -78,7 +78,9 @@ The set has no patches numbered 0010 and 0036.
 
 ## DLT113IS (6.18.42, `patches/linux-dlt113is`, 17 patches)
 
-All 17 are ported to `t113-7.4` when the board moves to 7.4.
+All 17 are on `sunxi-7.4`, with the board's device trees. 0012 and
+0014-0016 are there through the F133-B patches and series 12 and 13. The
+board has not booted 7.4 yet.
 
 | Patch | State |
 |---|---|
@@ -91,7 +93,8 @@ All 17 are ported to `t113-7.4` when the board moves to 7.4.
 
 ## F133-B (`f133b` branch, v7.3.6, 31 patches)
 
-These are in this repo already, as the commits of the `f133b` branch.
+These are the commits of the `f133b` branch. `sunxi-7.4` has them too,
+except 0009, 0010 and 0023, which the upstream series replace there.
 
 | Patch | State |
 |---|---|

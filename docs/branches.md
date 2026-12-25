@@ -16,8 +16,9 @@ the stable tree when a product branch moves to a new point release:
 git fetch https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git tag v7.3.7
 ```
 
-**Product branches** (`f133b`, `f1c200s`, later `t113`) are what the
-board images build.
+**Product branches** are what the board images build. `sunxi-7.4` is the
+one for all three boards; `f1c200s` and `f133b` are the older branches per
+board, which it replaces.
 - Each commit is one change with a full commit message: what was wrong,
   how it was found, and how it was tested.
 - They are rebased, not merged, so the patches on top of the base always
@@ -25,17 +26,23 @@ board images build.
 - Before rebasing, tag the old state so older images can still be
   rebuilt:
   ```sh
-  git tag f133b-7.3.6 f133b
-  git push origin f133b-7.3.6
+  git tag sunxi-7.4-rc7 sunxi-7.4
+  git push origin sunxi-7.4-rc7
+  ```
+- After a rebase, compare it with the old state patch by patch:
+  ```sh
+  git range-diff v7.4-rc7..sunxi-7.4-rc7 v7.4..sunxi-7.4
   ```
 
-**Work branches** (`f1c200s-7.4`) prepare a product branch on a new kernel.
-`f1c200s-7.4` starts from the upstream series stacked on v7.4-rc7. The
-product-only patches are ported onto it one by one (see
-[patches.md](patches.md)). When it passes the full board test (CarPlay,
-Android Auto, camera, sound, Bluetooth, Wi-Fi), it becomes the product
-branch `f1c200s`. That happened on 2026-12-19: `f1c200s` is
-`f1c200s-7.4` plus four product commits.
+`sunxi-7.4` started from the 22 upstream series stacked on v7.4-rc7, then
+the F1C200s product commits (board-tested with LEHU on 2026-12-19), the
+F133-B patches and the DLT113IS patches and device trees. It moved to
+v7.4 on 2026-12-25: all 125 patches applied without a conflict or a
+change.
+
+**Work branches** prepare something that is not ready for the product
+branch. They are short-lived: once their commits are in a product branch,
+the branch is deleted.
 
 **Upstream branches** (`upstream/NN-topic`) hold patch series for
 mainline, exactly as they are mailed.
@@ -48,12 +55,11 @@ mainline, exactly as they are mailed.
 ## Moving a product branch to a new kernel
 
 1. Tag the current state of the branch (see above).
-2. On a new point release of the same stable line (7.3.6 -> 7.3.7):
-   `git rebase --onto v7.3.7 v7.3.6 f133b`.
-3. On a new kernel version: start a work branch from the upstream series
-   on that version. Port the product-only patches listed in
-   [patches.md](patches.md); patches whose series is already in the
-   branch are not ported.
+2. On a new point release of the same stable line (7.4 -> 7.4.1):
+   `git rebase --onto v7.4.1 v7.4 sunxi-7.4`.
+3. On a new kernel version, rebase the same way and rename the branch
+   (`sunxi-7.5`). Drop the patches that mainline has merged, in the same
+   or another form (see [upstream.md](upstream.md)).
 4. Check each commit (see [testing.md](testing.md)), boot it on the board,
    then push and update the image's kernel reference.
 
@@ -61,10 +67,10 @@ mainline, exactly as they are mailed.
 
 | Pattern | Example | Meaning |
 |---|---|---|
-| `<board>` | `f133b` | Product branch |
-| `<board>-<version>` | `f1c200s-7.4` | Work branch for a new kernel |
+| `sunxi-<version>` | `sunxi-7.4` | Product branch of all boards |
+| `<board>` | `f133b` | Older product branch of one board |
 | `upstream/NN-<topic>` | `upstream/05-media-cedrus` | Series for mainline |
-| `<board>-<base>` (tag) | `f133b-7.3.6` | Product state before a rebase |
+| `<branch>-<base>` (tag) | `sunxi-7.4-rc7`, `f133b-7.3.6` | Product state before a rebase |
 | `upstream/NN-<topic>-vN` (tag) | `upstream/05-media-cedrus-v1` | Series version as mailed |
 
 ## Commits
@@ -74,6 +80,7 @@ mainline, exactly as they are mailed.
   says where they came from. That covers:
   - Emmanuel Gil Peyrot's JPEG decoder
   - Aleksandr Shubin's PWM driver
+  - Kuba Szczodrzyński's LVDS on the D1s/T113
 - **Patches for mainline** follow
   `Documentation/process/submitting-patches.rst`:
   - a `subsystem: Summary` subject

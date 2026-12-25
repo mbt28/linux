@@ -5,10 +5,11 @@
 - **Panel:** 9.3" MIPI DSI, 4 lanes, 600x1600 portrait, used as 1600x600
   landscape. JD9365DA-class controller.
 - **Touch:** Goodix GT927 on I2C3.
-- **Device tree:** kept in the OS build
-  (`board/f133b/dts/sun20i-f133b-headunit.dts`), on mainline's
+- **Device tree:** in tree on `sunxi-7.4`, on mainline's
   `sun20i-d1s.dtsi`.
-- **Branch:** `f133b` (v7.3.6, 31 patches).
+- **Branch:** `sunxi-7.4`. The unit runs it, on v7.4-rc7, since December
+  2026. The older `f133b` (v7.3.6, 31 patches) has the patch numbers used
+  below.
 
 ## Display
 

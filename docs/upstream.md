@@ -5,8 +5,9 @@ specific to our boards goes to mainline Linux.
 
 ## F1C100s/F1C200s series (based on v7.4-rc6)
 
-All 22 are ready and none has been sent. Every series was tested on the
-Lctech Pi F1C200s, and all of them together on v7.4-rc7.
+None has been sent. Every series was tested on the Lctech Pi F1C200s, and
+all of them together on v7.4-rc7. They were ready on v7.4-rc6; mainline has
+moved since, see the next section.
 
 | # | Branch | Patches | Kind | Tree | Needs first |
 |---|---|---|---|---|---|
@@ -62,7 +63,27 @@ patches. When stacked, 10 and 11 conflict in context in
 `suniv-f1c100s.dtsi`. So do 15 and 09: in MAINTAINERS, the media Kconfig
 and the Makefile. Each applies on its own on v7.4-rc6.
 
+## What mainline merged meanwhile (checked 2026-12-25)
+
+The merge window for 7.5 is open. Compared with mainline of 2026-12-24:
+
+- **Series 05 is mostly done by others.** Jernej Skrabec's fixes for three
+  of its four patches are in mainline: the MV column buffers
+  (47bea5c5ab81), the buffer sizes on start (8ca527a5e1ac) and the
+  long-term references (69afda9200f1). They are marked for stable. Drop
+  ours; only the bound on the VLD busy wait is left.
+- **Conflicts:** 03 (`spi-sun6i.c`), 05, 10, 13, 14, 17 and 22 (cedrus) no
+  longer merge and need a rebase. The other 15 merge without a conflict;
+  they have not been built or tested on that base.
+- **Also useful to our boards:** Jernej Skrabec's fixes for MPEG-2 field
+  pictures and for the sun8i de-interlacer, both marked for stable.
+
+New patches sent now are for 7.6. Rebase the series onto v7.5-rc1 when it
+is out, test them again, and send them on that base.
+
 ## Before sending
+
+0. **Base:** rebase onto the latest -rc (see above).
 
 1. **Sign-off:** the author adds `Signed-off-by` to every patch
    (`git rebase --signoff`). Then regenerate the mail files.
@@ -81,9 +102,9 @@ and the Makefile. Each applies on its own on v7.4-rc6.
 ## T113 and F133 (D1s)
 
 Mainline supports both chips, so their fixes can go up too. None is
-ready yet. Candidates from the `f133b` branch and the DLT113IS patches
-(see [patches.md](patches.md)):
+ready yet. Candidates, all on `sunxi-7.4` (see [patches.md](patches.md)):
 - the D1/T113 TV encoder and composite output
+- the monochrome TV mode (also for the F1C200s)
 - the cedrus SRAM claim made optional and the video engine node
 - the D1 G2D rotation (sun8i-rotate)
 - the D1 mixer fixes (cursor and second plane, register writes in

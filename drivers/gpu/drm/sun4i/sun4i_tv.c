@@ -233,7 +233,7 @@ static const struct video_levels pal_video_levels = {
 };
 
 /* the 525-line blanking level, without NTSC's setup */
-static const struct video_levels pal_60_video_levels = {
+static const struct video_levels no_setup_525_video_levels = {
 	.black = 240,	.blank = 240,
 };
 
@@ -245,12 +245,21 @@ static const struct burst_levels pal_burst_levels = {
 	.cb = 40,	.cr = 40,
 };
 
+/* no burst, so that a colour TV shows a monochrome signal as such */
+static const struct burst_levels mono_burst_levels = {
+	.cb = 0,	.cr = 0,
+};
+
 static const struct color_gains ntsc_color_gains = {
 	.cb = 160,	.cr = 160,
 };
 
 static const struct color_gains pal_color_gains = {
 	.cb = 224,	.cr = 224,
+};
+
+static const struct color_gains mono_color_gains = {
+	.cb = 0,	.cr = 0,
 };
 
 /* PAL as a Raspberry Pi 5 makes it, through the F1C200s TV decoder */
@@ -374,9 +383,50 @@ static const struct tv_mode tv_modes[] = {
 
 		.color_gains	= &pal_color_gains,
 		.burst_levels	= &pal_burst_levels,
-		.video_levels	= &pal_60_video_levels,
+		.video_levels	= &no_setup_525_video_levels,
+		.resync_params	= &ntsc_resync_parameters,
+	},	{
+		/*
+		 * Monochrome: the luma of NTSC, without its setup, or of
+		 * PAL below. The subcarrier runs, but nothing is on it.
+		 */
+		.tv_mode	= DRM_MODE_TV_MODE_MONOCHROME,
+		.mode		= SUN4I_TVE_CFG0_RES_480i,
+		.chroma_freq	= 0x21f07c1f,
+		.lines		= 525,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_3_58_MHZ,
+		.yc_en		= true,
+		.dac3_en	= true,
+		.dac_bit25_en	= true,
+
+		.back_porch	= 118,
+		.front_porch	= 32,
+
+		.vblank_level	= 240,
+
+		.color_gains	= &mono_color_gains,
+		.burst_levels	= &mono_burst_levels,
+		.video_levels	= &no_setup_525_video_levels,
 		.resync_params	= &ntsc_resync_parameters,
 	},
+	{
+		.tv_mode	= DRM_MODE_TV_MODE_MONOCHROME,
+		.mode		= SUN4I_TVE_CFG0_RES_576i,
+		.chroma_freq	= 0x2a098acb,
+		.lines		= 625,
+		.notch_freq	= SUN4I_TVE_NOTCH_FREQ_4_43_MHZ,
+
+		.back_porch	= 138,
+		.front_porch	= 24,
+
+		.vblank_level	= 252,
+
+		.color_gains	= &mono_color_gains,
+		.burst_levels	= &mono_burst_levels,
+		.video_levels	= &pal_video_levels,
+		.resync_params	= &pal_resync_parameters,
+	},
+
 };
 
 /*
@@ -437,7 +487,7 @@ sun4i_tv_find_tv_by_mode(unsigned int mode,
 {
 	int i;
 
-	/* by the lines too: PAL comes with 625 lines, or 525 as PAL-60 */
+	/* by the lines too: PAL and monochrome come with 625 lines, or 525 */
 	for (i = 0; i < ARRAY_SIZE(tv_modes); i++) {
 		const struct tv_mode *tv_mode = &tv_modes[i];
 		unsigned int lines = tv_mode->lines;
@@ -482,12 +532,22 @@ static void sun20i_d1_tv_enable(struct sun4i_tv *tv,
 				const struct drm_display_mode *timing,
 				struct sun4i_crtc *crtc)
 {
-	bool pal = tv_mode->tv_mode == DRM_MODE_TV_MODE_PAL;
+	bool pal = tv_mode->lines == 625;
 
 	regmap_multi_reg_write(tv->regs,
 			       pal ? sun20i_d1_tve_pal : sun20i_d1_tve_ntsc,
 			       pal ? ARRAY_SIZE(sun20i_d1_tve_pal) :
 				     ARRAY_SIZE(sun20i_d1_tve_ntsc));
+
+	/* neither table has a setup, so the colour is all that differs */
+	if (tv_mode->tv_mode == DRM_MODE_TV_MODE_MONOCHROME) {
+		regmap_write(tv->regs, SUN4I_TVE_CB_CR_LVL_REG,
+			     SUN4I_TVE_CB_CR_LVL_CB_BURST(tv_mode->burst_levels->cb) |
+			     SUN4I_TVE_CB_CR_LVL_CR_BURST(tv_mode->burst_levels->cr));
+		regmap_write(tv->regs, SUN4I_TVE_CB_CR_GAIN_REG,
+			     SUN4I_TVE_CB_CR_GAIN_CB(tv_mode->color_gains->cb) |
+			     SUN4I_TVE_CB_CR_GAIN_CR(tv_mode->color_gains->cr));
+	}
 
 	/* lines per frame: 525/625 interlaced, 524/624 for 240p/288p */
 	regmap_update_bits(tv->regs, SUN4I_TVE_LINE_REG, GENMASK(10, 0),
@@ -658,24 +718,36 @@ static int sun4i_tv_atomic_check(struct drm_encoder *encoder,
 {
 	struct sun4i_tv *tv = drm_encoder_to_sun4i_tv(encoder);
 	const struct drm_display_mode *tv_timing;
+	const struct tv_mode *tv_mode;
 	bool progressive;
 
 	/* no standard of that name with the mode's lines */
-	if (!sun4i_tv_find_tv_by_mode(conn_state->tv.mode, &crtc_state->mode))
+	tv_mode = sun4i_tv_find_tv_by_mode(conn_state->tv.mode,
+					   &crtc_state->mode);
+	if (!tv_mode)
 		return -EINVAL;
 
 	if (!tv->quirks->has_top)
 		return 0;
 
-	if (conn_state->tv.mode != DRM_MODE_TV_MODE_NTSC &&
-	    conn_state->tv.mode != DRM_MODE_TV_MODE_PAL)
+	switch (tv_mode->tv_mode) {
+	case DRM_MODE_TV_MODE_NTSC:
+	case DRM_MODE_TV_MODE_MONOCHROME:
+		break;
+	case DRM_MODE_TV_MODE_PAL:
+		/* no PAL-60 */
+		if (tv_mode->lines == 625)
+			break;
+		fallthrough;
+	default:
 		return -EINVAL;
+	}
 
-	tv_timing = conn_state->tv.mode == DRM_MODE_TV_MODE_PAL ?
+	tv_timing = tv_mode->lines == 625 ?
 		    &sun20i_d1_tv_pal_mode : &sun20i_d1_tv_ntsc_mode;
 
 	/*
-	 * The register tables follow the TV mode: the lines must match,
+	 * The register tables follow the line count: the lines must match,
 	 * interlaced (480i/576i) or half of them progressive (240p/288p).
 	 */
 	if (crtc_state->mode.hdisplay != tv_timing->hdisplay)
@@ -944,16 +1016,21 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 
 	drm_connector_attach_encoder(&tv->connector, &tv->encoder);
 
-	/* the D1/T113's register tables are NTSC's and PAL's only */
+	/*
+	 * The D1/T113's register tables are NTSC's and PAL's only, and
+	 * monochrome is either without the colour.
+	 */
 	ret = drm_mode_create_tv_properties(drm,
 					    has_top ?
 					    BIT(DRM_MODE_TV_MODE_NTSC) |
-					    BIT(DRM_MODE_TV_MODE_PAL) :
+					    BIT(DRM_MODE_TV_MODE_PAL) |
+					    BIT(DRM_MODE_TV_MODE_MONOCHROME) :
 					    BIT(DRM_MODE_TV_MODE_NTSC) |
 					    BIT(DRM_MODE_TV_MODE_NTSC_443) |
 					    BIT(DRM_MODE_TV_MODE_PAL) |
 					    BIT(DRM_MODE_TV_MODE_PAL_M) |
-					    BIT(DRM_MODE_TV_MODE_PAL_N));
+					    BIT(DRM_MODE_TV_MODE_PAL_N) |
+					    BIT(DRM_MODE_TV_MODE_MONOCHROME));
 	if (ret)
 		goto err_cleanup_connector;
 

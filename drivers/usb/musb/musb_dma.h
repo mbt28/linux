@@ -73,6 +73,12 @@ struct musb_hw_ep;
 #define musb_dma_inventra(musb)		0
 #endif
 
+#ifdef CONFIG_USB_SUNXI_DMA
+#define musb_dma_sunxi(musb)		(musb->ops->quirks & MUSB_DMA_SUNXI)
+#else
+#define musb_dma_sunxi(musb)		0
+#endif
+
 #if defined(CONFIG_USB_TI_CPPI41_DMA)
 #define	is_cppi_enabled(musb)		musb_dma_cppi41(musb)
 #else
@@ -205,5 +211,15 @@ extern void cppi41_dma_controller_destroy(struct dma_controller *c);
 extern struct dma_controller *
 ux500_dma_controller_create(struct musb *musb, void __iomem *base);
 extern void ux500_dma_controller_destroy(struct dma_controller *c);
+
+extern struct dma_controller *
+sunxi_dma_controller_create(struct musb *musb, void __iomem *base);
+extern void sunxi_dma_controller_destroy(struct dma_controller *c);
+extern bool sunxi_dma_ready(struct dma_channel *channel, u16 packet_sz,
+			    dma_addr_t dma_addr, u32 len);
+extern u32 sunxi_dma_rx_left(struct dma_channel *channel);
+extern bool sunxi_dma_stop_idle(struct dma_channel *channel);
+extern void sunxi_dma_rx_hold(struct dma_channel *channel);
+extern void sunxi_dma_rx_ack_irq(struct musb *musb, u8 epnum);
 
 #endif	/* __MUSB_DMA_H__ */

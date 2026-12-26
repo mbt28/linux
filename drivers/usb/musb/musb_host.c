@@ -1252,10 +1252,19 @@ void musb_host_tx(struct musb *musb, u8 epnum)
 			 * if (bulk && qh->ring.next != &musb->out_bulk), then
 			 * we have a candidate... NAKing is *NOT* an error
 			 */
+			/*
+			 * Clear the timeout and nothing else, like
+			 * musb_bulk_nak_timeout() does. Written as a one the
+			 * bit stays, and the endpoint stays halted: the packet
+			 * is never sent again. The high byte is kept for the
+			 * direction of the endpoint and for a DMA transfer
+			 * that runs. TXPKTRDY is still set for the packet in
+			 * the FIFO.
+			 */
 			musb_ep_select(mbase, epnum);
-			musb_writew(epio, MUSB_TXCSR,
-					MUSB_TXCSR_H_WZC_BITS
-					| MUSB_TXCSR_TXPKTRDY);
+			tx_csr |= MUSB_TXCSR_H_WZC_BITS;
+			tx_csr &= ~MUSB_TXCSR_H_NAKTIMEOUT;
+			musb_writew(epio, MUSB_TXCSR, tx_csr);
 		}
 		return;
 	}

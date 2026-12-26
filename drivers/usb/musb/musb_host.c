@@ -84,12 +84,49 @@ static void musb_ep_program(struct musb *musb, u8 epnum,
 /*
  * Clear TX fifo. Needed to avoid BABBLE errors.
  */
+/*
+ * For a controller that flushes by FLUSHFIFO without TXPKTRDY in the write:
+ * with TXPKTRDY the packet stays, and goes out later, maybe to the device of
+ * another queue. A packet that is on its way is flushed when the device has
+ * answered, within a few tens of microseconds. What the endpoint reported up
+ * to here is for nobody.
+ */
+static void musb_h_tx_flush_alone(struct musb_hw_ep *ep)
+{
+	struct musb	*musb = ep->musb;
+	void __iomem	*epio = ep->regs;
+	u16		csr = musb_readw(epio, MUSB_TXCSR);
+	int		retries = 50;
+
+	if (!(csr & MUSB_TXCSR_FIFONOTEMPTY))
+		return;
+
+	csr |= MUSB_TXCSR_H_WZC_BITS | MUSB_TXCSR_FLUSHFIFO;
+	csr &= ~MUSB_TXCSR_TXPKTRDY;
+	musb_writew(epio, MUSB_TXCSR, csr);
+
+	while (musb_readw(epio, MUSB_TXCSR) & MUSB_TXCSR_FIFONOTEMPTY) {
+		if (dev_WARN_ONCE(musb->controller, retries-- < 1,
+				  "Could not flush host TX%d fifo: csr: %04x\n",
+				  ep->epnum, musb_readw(epio, MUSB_TXCSR)))
+			break;
+		udelay(10);
+	}
+
+	musb_writew(musb->mregs, MUSB_INTRTX, BIT(ep->epnum));
+}
+
 static void musb_h_tx_flush_fifo(struct musb_hw_ep *ep)
 {
 	struct musb	*musb = ep->musb;
 	void __iomem	*epio = ep->regs;
 	u16		csr;
 	int		retries = 1000;
+
+	if (musb->tx_flush_alone) {
+		musb_h_tx_flush_alone(ep);
+		return;
+	}
 
 	csr = musb_readw(epio, MUSB_TXCSR);
 	while (csr & MUSB_TXCSR_FIFONOTEMPTY) {
@@ -911,6 +948,7 @@ static void musb_bulk_nak_timeout(struct musb *musb, struct musb_hw_ep *ep,
 	struct musb_qh		*cur_qh, *next_qh;
 	u16			rx_csr, tx_csr;
 	u16			toggle;
+	u32			dma_len = 0;
 
 	musb_ep_select(mbase, ep->epnum);
 	if (is_in) {
@@ -932,6 +970,25 @@ static void musb_bulk_nak_timeout(struct musb *musb, struct musb_hw_ep *ep,
 	} else {
 		dma = is_dma_capable() ? ep->tx_channel : NULL;
 
+		/*
+		 * The DMA has to stop before the flush: it would load the
+		 * next packet into the empty FIFO at once.
+		 */
+		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
+			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
+			musb->dma_controller->channel_abort(dma);
+			dma_len = dma->actual_len;
+			dma->actual_len = 0L;
+		}
+
+		/*
+		 * The packet that the device did not take must not go to the
+		 * endpoint of the next queue: flush it now, while the endpoint
+		 * is halted and sends nothing.
+		 */
+		if (musb->tx_flush_alone)
+			musb_h_tx_flush_alone(ep);
+
 		/* clear nak timeout bit */
 		tx_csr = musb_readw(epio, MUSB_TXCSR);
 		tx_csr |= MUSB_TXCSR_H_WZC_BITS;
@@ -948,7 +1005,7 @@ static void musb_bulk_nak_timeout(struct musb *musb, struct musb_hw_ep *ep,
 		 * take is flushed, and loaded again then.
 		 */
 		if (!is_in)
-			urb->actual_length = cur_qh->offset;
+			urb->actual_length = cur_qh->offset + dma_len;
 		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
 			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
 			musb->dma_controller->channel_abort(dma);

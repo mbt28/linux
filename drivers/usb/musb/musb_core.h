@@ -401,6 +401,9 @@ struct musb {
 
 	unsigned		flush_irq_work:1;
 
+	/* a TX FIFO is flushed by FLUSHFIFO without TXPKTRDY */
+	unsigned		tx_flush_alone:1;
+
 	u8			address;
 	u8			test_mode_nr;
 	u16			ackpend;		/* ep0 */

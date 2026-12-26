@@ -11,6 +11,7 @@
 #include <linux/dmaengine.h>
 #include <linux/dmapool.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of_dma.h>
 #include <linux/of_device.h>
@@ -181,6 +182,7 @@ struct sun4i_dma_config {
 	u8 ddma_drq_sdram;
 	u8 ndma_drq_usb;
 	u32 ndma_usb_cfg;
+	bool ndma_scrub_stopped;
 
 	u8 max_burst;
 	bool has_reset;
@@ -236,6 +238,9 @@ struct sun4i_dma_dev {
 	spinlock_t			lock;
 	const struct sun4i_dma_config *cfg;
 	struct reset_control *rst;
+	/* two words of memory for sun4i_dma_scrub_ndma_pchan() */
+	void				*scrub;
+	dma_addr_t			scrub_dma;
 };
 
 static struct sun4i_dma_dev *to_sun4i_dma_dev(struct dma_device *dev)
@@ -1038,6 +1043,44 @@ sun4i_dma_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	return vchan_tx_prep(&vchan->vc, &contract->vd, flags);
 }
 
+/*
+ * A normal DMA channel of the F1C100s that is stopped while it waits for its
+ * device keeps the source address of the word that it was about to move. The
+ * next transfer on that channel reads its first word from there. After a
+ * transfer to the USB controller that sends a wrong word; after a transfer
+ * from a device the word comes out of that device, which may belong to
+ * another driver by then.
+ *
+ * So let the channel do that read here, in a transfer of one word that goes
+ * to memory and ends at once. For a channel that has read from a device this
+ * is one more read of the device: its driver has to bear that, and to put the
+ * device right if it must.
+ */
+static void sun4i_dma_scrub_ndma_pchan(struct sun4i_dma_dev *priv,
+				       struct sun4i_dma_pchan *pchan)
+{
+	u32 cfg = SUN4I_DMA_CFG_LOADING |
+		  SUN4I_NDMA_CFG_BYTE_COUNT_MODE_REMAIN |
+		  SUN4I_DMA_CFG_SRC_DRQ_TYPE(priv->cfg->ndma_drq_sdram) |
+		  SUN4I_DMA_CFG_DST_DRQ_TYPE(priv->cfg->ndma_drq_sdram);
+	int width = convert_buswidth(DMA_SLAVE_BUSWIDTH_4_BYTES);
+	u32 val;
+
+	priv->cfg->set_src_data_width(&cfg, width);
+	priv->cfg->set_dst_data_width(&cfg, width);
+
+	writel(priv->scrub_dma, pchan->base + SUN4I_NDMA_SRC_ADDR_REG);
+	writel(priv->scrub_dma + 4, pchan->base + SUN4I_NDMA_DST_ADDR_REG);
+	writel(4, pchan->base + SUN4I_NDMA_BYTE_COUNT_REG);
+	writel(cfg, pchan->base + SUN4I_NDMA_CFG_REG);
+
+	if (readl_poll_timeout_atomic(pchan->base + SUN4I_NDMA_CFG_REG, val,
+				      !(val & SUN4I_DMA_CFG_LOADING), 1, 100))
+		writel(0, pchan->base + SUN4I_NDMA_CFG_REG);
+
+	clear_pchan_interrupt(priv, pchan);
+}
+
 static int sun4i_dma_terminate_all(struct dma_chan *chan)
 {
 	struct sun4i_dma_dev *priv = to_sun4i_dma_dev(chan->device);
@@ -1060,6 +1103,8 @@ static int sun4i_dma_terminate_all(struct dma_chan *chan)
 		else
 			writel(0, pchan->base + SUN4I_NDMA_CFG_REG);
 		set_pchan_interrupt(priv, pchan, 0, 0);
+		if (!pchan->is_dedicated && priv->cfg->ndma_scrub_stopped)
+			sun4i_dma_scrub_ndma_pchan(priv, pchan);
 		release_pchan(priv, pchan);
 	}
 
@@ -1366,6 +1411,13 @@ static int sun4i_dma_probe(struct platform_device *pdev)
 
 	priv->slave.dev = &pdev->dev;
 
+	if (priv->cfg->ndma_scrub_stopped) {
+		priv->scrub = dmam_alloc_coherent(&pdev->dev, 2 * sizeof(u32),
+						  &priv->scrub_dma, GFP_KERNEL);
+		if (!priv->scrub)
+			return -ENOMEM;
+	}
+
 	priv->pchans = devm_kzalloc_objs(&pdev->dev, struct sun4i_dma_pchan,
 					 priv->cfg->dma_nr_max_channels);
 	priv->vchans = devm_kzalloc_objs(&pdev->dev, struct sun4i_dma_vchan,
@@ -1471,6 +1523,7 @@ static struct sun4i_dma_config suniv_f1c100s_dma_cfg = {
 	.convert_burst		= convert_burst_f1c100s,
 
 	.ndma_drq_sdram		= SUNIV_NDMA_DRQ_TYPE_SDRAM,
+	.ndma_scrub_stopped	= true,
 	.ddma_drq_sdram		= SUNIV_DDMA_DRQ_TYPE_SDRAM,
 	.ndma_drq_usb		= SUNIV_NDMA_DRQ_TYPE_USB,
 	.ndma_usb_cfg		= SUNIV_NDMA_CFG_USB_WAIT,

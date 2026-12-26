@@ -36,7 +36,8 @@ moved since, see the next section.
 
 What each series does:
 - **01-08:** fixes. Covers the clocks, the DMA interrupt bits, SPI DMA
-  bursts, the MUSB endpoint count with a PIO fallback, cedrus leaks and
+  bursts, the MUSB endpoint count with a PIO fallback (04, see "Found
+  since" below), cedrus leaks and
   H.264 long-term references, codec clock sharing, the board's codec
   node, and the ipheth URBs.
 - **09:** a new driver for the F1C100s de-interlacer.
@@ -80,6 +81,34 @@ The merge window for 7.5 is open. Compared with mainline of 2026-12-24:
 
 New patches sent now are for 7.6. Rebase the series onto v7.5-rc1 when it
 is out, test them again, and send them on that base.
+
+## Found since the series were made (2026-12-26)
+
+- **Series 04 must change before it is sent.** Its table of 3 TX and 3 RX
+  endpoints with 512 bytes each asks for 3136 bytes, and the chip has
+  2 KiB of FIFO RAM (mainline's table of 5 endpoints has the same fault).
+  `f1c200s-usbdma` has the table that fits. That table puts all bulk OUT
+  endpoints of a device on hardware endpoint 1, which shows three faults
+  in the MUSB host code and one in how the glue flushes a TX FIFO, so
+  the fixes for those have to go first.
+- **New candidates on `f1c200s-usbdma`**, not yet split into series:
+  - usb (musb host): the NAK timeout of a bulk OUT endpoint is never
+    cleared; a transfer that was put aside after a NAK timeout starts
+    again at its first byte; unlinking a waiting URB takes the endpoint
+    from the queue that is on it
+  - usb (musb sunxi): the TX FIFO flush, the FIFO table, and DMA in host
+    mode on the F1C100s
+  - dmaengine (sun4i): old interrupt flags before a transfer, wait
+    cycles for the USB request line, a normal channel cleaned after a
+    stop
+  - net (cdc_ncm): the receive buffer is shifted by NET_IP_ALIGN, which
+    takes a USB DMA transfer off its word alignment
+- **Written, not on a pushed branch yet:** the capture high-pass filter
+  of the F1C100s codec, TV plug detection for the F1C100s and D1/T113 TV
+  encoders, and the 3D comb filter of the TV decoder (for series 15).
+- **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
+  0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
+  patch yet.
 
 ## Before sending
 

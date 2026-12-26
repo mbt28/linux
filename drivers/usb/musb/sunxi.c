@@ -323,11 +323,16 @@ static void sunxi_musb_disable(struct musb *musb)
 static struct dma_controller *
 sunxi_musb_dma_controller_create(struct musb *musb, void __iomem *base)
 {
+	if (IS_ENABLED(CONFIG_USB_SUNXI_DMA))
+		return sunxi_dma_controller_create(musb, base);
+
 	return NULL;
 }
 
 static void sunxi_musb_dma_controller_destroy(struct dma_controller *c)
 {
+	if (IS_ENABLED(CONFIG_USB_SUNXI_DMA))
+		sunxi_dma_controller_destroy(c);
 }
 
 static int sunxi_musb_set_mode(struct musb *musb, u8 mode)
@@ -609,7 +614,7 @@ static void sunxi_musb_writew(void __iomem *addr, unsigned offset, u16 data)
 }
 
 static const struct musb_platform_ops sunxi_musb_ops = {
-	.quirks		= MUSB_INDEXED_EP,
+	.quirks		= MUSB_INDEXED_EP | MUSB_DMA_SUNXI,
 	.init		= sunxi_musb_init,
 	.exit		= sunxi_musb_exit,
 	.enable		= sunxi_musb_enable,

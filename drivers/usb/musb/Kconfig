@@ -143,6 +143,16 @@ config USB_UX500_DMA
 	help
 	  Enable DMA transfers on UX500 platforms.
 
+config USB_SUNXI_DMA
+	bool 'Allwinner F1C100s'
+	depends on USB_MUSB_SUNXI
+	depends on USB_MUSB_HOST || USB_MUSB_DUAL_ROLE
+	help
+	  DMA for bulk transfers of several packets in host mode on the
+	  Allwinner F1C100s and F1C200s, with the normal DMA of the SoC.
+	  It is off until musb_hdrc.sunxi_dma is set on the kernel command
+	  line: 1 for receiving, 2 for sending, 3 for both.
+
 config USB_INVENTRA_DMA
 	bool 'Inventra'
 	depends on USB_MUSB_OMAP2PLUS || USB_MUSB_MEDIATEK || USB_MUSB_JZ4740 || USB_MUSB_POLARFIRE_SOC

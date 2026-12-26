@@ -612,6 +612,24 @@ musb_rx_reinit(struct musb *musb, struct musb_qh *qh, u8 epnum)
 	ep->rx_reinit = 0;
 }
 
+/* The buffer of the URB has a DMA address that is still valid */
+static bool musb_urb_is_mapped(struct urb *urb)
+{
+	return urb->transfer_flags &
+	       (URB_DMA_MAP_SINGLE | URB_NO_TRANSFER_DMA_MAP);
+}
+
+#ifdef CONFIG_USB_SUNXI_DMA
+#define musb_tx_dma_sunxi_ready	sunxi_dma_ready
+#else
+static inline bool musb_tx_dma_sunxi_ready(struct dma_channel *channel,
+					   u16 packet_sz, dma_addr_t dma_addr,
+					   u32 len)
+{
+	return false;
+}
+#endif
+
 static void musb_tx_dma_set_mode_mentor(struct musb_hw_ep *hw_ep, 
 					struct musb_qh *qh,
 					u32 *length, u8 *mode)
@@ -673,7 +691,19 @@ static bool musb_tx_dma_program(struct dma_controller *dma,
 	u16			pkt_size = qh->maxpacket;
 	u8			mode;
 
-	if (musb_dma_inventra(hw_ep->musb) || musb_dma_ux500(hw_ep->musb))
+	/*
+	 * sunxi: ask first, the DMA bits must not be set for a transfer that
+	 * then goes by PIO. A URB that starts again after a NAK timeout may
+	 * have been unmapped for PIO.
+	 */
+	if (musb_dma_sunxi(hw_ep->musb) &&
+	    (!musb_urb_is_mapped(urb) ||
+	     !musb_tx_dma_sunxi_ready(channel, pkt_size,
+				      urb->transfer_dma + offset, length)))
+		goto pio;
+
+	if (musb_dma_inventra(hw_ep->musb) || musb_dma_ux500(hw_ep->musb) ||
+	    musb_dma_sunxi(hw_ep->musb))
 		musb_tx_dma_set_mode_mentor(hw_ep, qh,
 					    &length, &mode);
 	else if (is_cppi_enabled(hw_ep->musb) || tusb_dma_omap(hw_ep->musb))
@@ -703,6 +733,11 @@ static bool musb_tx_dma_program(struct dma_controller *dma,
 		return false;
 	}
 	return true;
+
+pio:
+	dma->channel_release(channel);
+	hw_ep->tx_channel = NULL;
+	return false;
 }
 
 /*
@@ -1574,6 +1609,239 @@ static inline int musb_rx_dma_iso_cppi41(struct dma_controller *dma,
 }
 #endif
 
+#ifdef CONFIG_USB_SUNXI_DMA
+/*
+ * Host/DMA receive on the Allwinner F1C100s
+ *
+ * One DMA transfer takes all full packets of a bulk URB but the last. It runs
+ * in request mode 1 with AUTOREQ, so there is no interrupt per packet, and
+ * AUTOREQ asks for the packet after the last one of the DMA, which still
+ * belongs to this URB. That packet, or a short one before it, goes by PIO.
+ *
+ * While the DMA runs only the high byte of RXCSR is written. REQPKT is in the
+ * low byte and the controller changes it on its own; a write of the whole
+ * register can put back a request that has just been served.
+ */
+
+/*
+ * An interrupt came while the DMA runs. True for a short packet: it waits in
+ * the FIFO, and the engine stands still on a packet boundary. RXCOUNT counts
+ * down while the engine reads a full packet.
+ */
+static bool musb_rx_dma_sunxi_short(void __iomem *epio,
+				    struct dma_channel *channel, u16 maxpacket)
+{
+	u32 left, last_left = ~0;
+	u16 count, last_count = ~0;
+	int i, idle = 0, same = 0;
+
+	for (i = 0; i < 60; i++) {
+		left = sunxi_dma_rx_left(channel);
+		if (!left)
+			return false;	/* complete, its callback comes */
+
+		count = musb_readw(epio, MUSB_RXCOUNT);
+		if (!(musb_readw(epio, MUSB_RXCSR) & MUSB_RXCSR_RXPKTRDY)) {
+			if (++idle > 2)
+				return false;
+		} else if (count < maxpacket && !(left % maxpacket) &&
+			   left == last_left && count == last_count) {
+			if (++same > 2)
+				return true;
+		} else {
+			same = 0;
+			idle = 0;
+		}
+		last_left = left;
+		last_count = count;
+		udelay(1);
+	}
+
+	return false;
+}
+
+/* A full packet has come: start the DMA, or leave the URB to PIO */
+static bool musb_rx_dma_in_sunxi(struct musb *musb, struct musb_hw_ep *hw_ep,
+				 struct musb_qh *qh, struct urb *urb)
+{
+	struct dma_controller *c = musb->dma_controller;
+	struct dma_channel *channel = hw_ep->rx_channel;
+	void __iomem *epio = hw_ep->regs;
+	u32 left = urb->transfer_buffer_length - urb->actual_length;
+	dma_addr_t buf = urb->transfer_dma + urb->actual_length;
+	u32 length = 0;
+	u8 csr = (MUSB_RXCSR_AUTOCLEAR | MUSB_RXCSR_H_AUTOREQ |
+		  MUSB_RXCSR_DMAENAB) >> 8;
+
+	if (usb_pipebulk(urb->pipe) && qh->hb_mult == 1 &&
+	    left > qh->maxpacket && musb_urb_is_mapped(urb) &&
+	    musb_readw(epio, MUSB_RXCOUNT) == qh->maxpacket) {
+		length = rounddown(left - 1, qh->maxpacket);
+		length = min(length, rounddown(channel->max_len, qh->maxpacket));
+	}
+
+	/* ask first: the DMA bits must not be set for nothing */
+	if (length && sunxi_dma_ready(channel, qh->maxpacket, buf, length)) {
+		channel->desired_mode = 1;
+		musb_writeb(epio, MUSB_RXCSR + 1, csr);
+		musb_writeb(epio, MUSB_RXCSR + 1,
+			    csr | (MUSB_RXCSR_DMAMODE >> 8));
+		if (c->channel_program(channel, qh->maxpacket, 1, buf, length))
+			return true;
+
+		musb_writeb(epio, MUSB_RXCSR + 1, 0);
+	}
+
+	c->channel_release(channel);
+	hw_ep->rx_channel = NULL;
+
+	return false;
+}
+
+/* The bytes of a DMA that has ended, and the controller back to PIO */
+static void musb_rx_dma_sunxi_collect(struct musb *musb,
+				      struct musb_hw_ep *hw_ep,
+				      struct musb_qh *qh, struct urb *urb)
+{
+	struct dma_controller *c = musb->dma_controller;
+	struct dma_channel *channel = hw_ep->rx_channel;
+
+	musb_writeb(hw_ep->regs, MUSB_RXCSR + 1, 0);
+	urb->actual_length += channel->actual_len;
+	qh->offset += channel->actual_len;
+	c->channel_release(channel);
+	hw_ep->rx_channel = NULL;
+}
+
+/*
+ * The DMA has ended or was stopped: the URB goes on with PIO. True when a
+ * packet waits in the FIFO; false when its interrupt has yet to come.
+ */
+static bool musb_rx_dma_sunxi_pio(struct musb *musb, struct musb_hw_ep *hw_ep,
+				  struct musb_qh *qh, struct urb *urb)
+{
+	void __iomem *epio = hw_ep->regs;
+	u16 csr;
+
+	musb_rx_dma_sunxi_collect(musb, hw_ep, qh, urb);
+
+	csr = musb_readw(epio, MUSB_RXCSR);
+	if (csr & MUSB_RXCSR_RXPKTRDY) {
+		/* taken now; its interrupt would find an empty FIFO */
+		sunxi_dma_rx_ack_irq(musb, hw_ep->epnum);
+		return true;
+	}
+
+	/*
+	 * Nobody has asked for the next packet: AUTOREQ is off, and a stop
+	 * takes the request back.
+	 */
+	if (!(csr & (MUSB_RXCSR_H_REQPKT | MUSB_RXCSR_H_RXSTALL |
+		     MUSB_RXCSR_H_ERROR)))
+		musb_writew(epio, MUSB_RXCSR,
+			    MUSB_RXCSR_H_WZC_BITS | MUSB_RXCSR_H_REQPKT);
+
+	return false;
+}
+
+/*
+ * An interrupt with DMAENAB set: the DMA has ended, or a short packet ends
+ * it. True when a packet waits in the FIFO for PIO; false when there is
+ * nothing to do before the next interrupt.
+ */
+static bool musb_rx_dma_sunxi_end(struct musb *musb, struct musb_hw_ep *hw_ep,
+				  struct musb_qh *qh, struct urb *urb)
+{
+	struct dma_channel *channel = hw_ep->rx_channel;
+	void __iomem *epio = hw_ep->regs;
+
+	if (dma_channel_status(channel) == MUSB_DMA_STATUS_BUSY) {
+		if (!musb_rx_dma_sunxi_short(epio, channel, qh->maxpacket))
+			return false;
+
+		/*
+		 * The short packet goes by PIO, and ends the URB. The channel
+		 * is kept until then: its stop empties the FIFO.
+		 */
+		sunxi_dma_rx_hold(channel);
+		urb->actual_length += channel->actual_len;
+		qh->offset += channel->actual_len;
+
+		/* taken now; its interrupt would find an empty FIFO */
+		sunxi_dma_rx_ack_irq(musb, hw_ep->epnum);
+
+		return true;
+	}
+
+	return musb_rx_dma_sunxi_pio(musb, hw_ep, qh, urb);
+}
+
+/*
+ * A DMA transfer has not moved for a while: stop it and go on with PIO, so
+ * that its DMA channel is free for others. Called with the lock held.
+ */
+void musb_host_dma_idle(struct musb *musb, u8 epnum, u8 is_tx)
+{
+	struct musb_hw_ep *hw_ep = musb->endpoints + epnum;
+	struct musb_qh *qh = is_tx ? hw_ep->out_qh : hw_ep->in_qh;
+	struct dma_channel *channel = is_tx ? hw_ep->tx_channel :
+					      hw_ep->rx_channel;
+	void __iomem *epio = hw_ep->regs;
+	struct urb *urb = qh ? next_urb(qh) : NULL;
+	u32 length;
+
+	if (!urb || !channel || !sunxi_dma_stop_idle(channel))
+		return;
+
+	if (!is_tx) {
+		if (musb_rx_dma_sunxi_pio(musb, hw_ep, qh, urb))
+			musb_host_rx(musb, epnum);
+		return;
+	}
+
+	/* actual_len is what has left the FIFO */
+	qh->offset += channel->actual_len;
+	musb->dma_controller->channel_release(channel);
+	hw_ep->tx_channel = NULL;
+
+	/* the packet in the FIFO, if any: its interrupt goes on from there */
+	if (musb_readw(epio, MUSB_TXCSR) &
+	    (MUSB_TXCSR_TXPKTRDY | MUSB_TXCSR_FIFONOTEMPTY)) {
+		qh->segsize = qh->maxpacket;
+		return;
+	}
+
+	length = min_t(u32, urb->transfer_buffer_length - qh->offset,
+		       qh->maxpacket);
+	usb_hcd_unmap_urb_for_dma(musb->hcd, urb);
+	musb_write_fifo(hw_ep, length, urb->transfer_buffer + qh->offset);
+	qh->segsize = length;
+	musb_writew(epio, MUSB_TXCSR,
+		    MUSB_TXCSR_H_WZC_BITS | MUSB_TXCSR_TXPKTRDY);
+}
+#else
+static inline bool musb_rx_dma_in_sunxi(struct musb *musb,
+					struct musb_hw_ep *hw_ep,
+					struct musb_qh *qh, struct urb *urb)
+{
+	return false;
+}
+
+static inline void musb_rx_dma_sunxi_collect(struct musb *musb,
+					     struct musb_hw_ep *hw_ep,
+					     struct musb_qh *qh,
+					     struct urb *urb)
+{
+}
+
+static inline bool musb_rx_dma_sunxi_end(struct musb *musb,
+					 struct musb_hw_ep *hw_ep,
+					 struct musb_qh *qh, struct urb *urb)
+{
+	return false;
+}
+#endif
+
 #if defined(CONFIG_USB_INVENTRA_DMA) || defined(CONFIG_USB_UX500_DMA) || \
 	defined(CONFIG_USB_TI_CPPI41_DMA)
 /* Host side RX (IN) using Mentor DMA works as follows:
@@ -1818,6 +2086,7 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 	bool			done = false;
 	u32			status;
 	struct dma_channel	*dma;
+	struct dma_channel	*held = NULL;
 	unsigned int sg_flags = SG_MITER_ATOMIC | SG_MITER_TO_SG;
 
 	musb_ep_select(mbase, epnum);
@@ -1921,11 +2190,26 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
 			musb->dma_controller->channel_abort(dma);
 			xfer_len = dma->actual_len;
+		} else if (musb_dma_sunxi(musb) && dma &&
+			   (rx_csr & MUSB_RXCSR_DMAENAB)) {
+			/* the DMA has ended, and then came the fault */
+			musb_rx_dma_sunxi_collect(musb, hw_ep, qh, urb);
 		}
 		musb_h_flush_rxfifo(hw_ep, MUSB_RXCSR_CLRDATATOG);
 		musb_writeb(epio, MUSB_RXINTERVAL, 0);
 		done = true;
 		goto finish;
+	}
+
+	if (musb_dma_sunxi(musb) && dma && (rx_csr & MUSB_RXCSR_DMAENAB)) {
+		if (!musb_rx_dma_sunxi_end(musb, hw_ep, qh, urb))
+			return;
+
+		/* the rest of this URB goes by PIO */
+		dma = NULL;
+		held = hw_ep->rx_channel;
+		rx_csr = musb_readw(epio, MUSB_RXCSR);
+		val = rx_csr;
 	}
 
 	if (unlikely(dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY)) {
@@ -2001,6 +2285,12 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 		}
 
 		/* we are expecting IN packets */
+		if (musb_dma_sunxi(musb) && dma) {
+			if (musb_rx_dma_in_sunxi(musb, hw_ep, qh, urb))
+				goto finish;
+			dma = NULL;
+		}
+
 		if ((musb_dma_inventra(musb) || musb_dma_ux500(musb) ||
 		    musb_dma_cppi41(musb)) && dma) {
 			musb_dbg(hw_ep->musb,
@@ -2065,6 +2355,12 @@ void musb_host_rx(struct musb *musb, u8 epnum)
 	}
 
 finish:
+	/* the DMA that a short packet ended: the FIFO is empty now */
+	if (held) {
+		c->channel_release(held);
+		hw_ep->rx_channel = NULL;
+	}
+
 	urb->actual_length += xfer_len;
 	qh->offset += xfer_len;
 	if (done) {

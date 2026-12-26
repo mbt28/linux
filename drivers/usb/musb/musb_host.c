@@ -224,9 +224,14 @@ musb_start_urb(struct musb *musb, int is_in, struct musb_qh *qh)
 		len = urb->iso_frame_desc[0].length;
 		break;
 	default:		/* bulk, interrupt */
-		/* actual_length may be nonzero on retry paths */
+		/*
+		 * actual_length may be nonzero on retry paths: the offsets
+		 * count from the start of the buffer there too
+		 */
 		buf = urb->transfer_buffer + urb->actual_length;
 		len = urb->transfer_buffer_length - urb->actual_length;
+		offset = urb->actual_length;
+		qh->offset = urb->actual_length;
 	}
 
 	trace_musb_urb_start(musb, urb);
@@ -937,6 +942,13 @@ static void musb_bulk_nak_timeout(struct musb *musb, struct musb_hw_ep *ep,
 	}
 	if (cur_qh) {
 		urb = next_urb(cur_qh);
+		/*
+		 * What the device has taken so far: the URB goes on from
+		 * there when its turn comes again. The packet that it did not
+		 * take is flushed, and loaded again then.
+		 */
+		if (!is_in)
+			urb->actual_length = cur_qh->offset;
 		if (dma_channel_status(dma) == MUSB_DMA_STATUS_BUSY) {
 			dma->status = MUSB_DMA_STATUS_CORE_ABORT;
 			musb->dma_controller->channel_abort(dma);

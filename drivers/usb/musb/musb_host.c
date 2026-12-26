@@ -2437,7 +2437,13 @@ static int musb_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 		 * and its URB list has emptied, recycle this qh.
 		 */
 		if (ready && list_empty(&qh->hep->urb_list)) {
-			musb_ep_set_qh(qh->hw_ep, is_in, NULL);
+			/*
+			 * Bulk queues share one endpoint: the one that is on
+			 * it now may be another queue, with a transfer that
+			 * is under way.
+			 */
+			if (musb_ep_get_qh(qh->hw_ep, is_in) == qh)
+				musb_ep_set_qh(qh->hw_ep, is_in, NULL);
 			qh->hep->hcpriv = NULL;
 			list_del(&qh->ring);
 			kfree(qh);

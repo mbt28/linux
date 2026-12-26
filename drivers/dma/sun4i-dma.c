@@ -46,6 +46,7 @@
 #define SUN4I_NDMA_DRQ_TYPE_LIMIT		(0x1F + 1)
 
 #define SUNIV_NDMA_DRQ_TYPE_SDRAM		0x11
+#define SUNIV_NDMA_DRQ_TYPE_USB			0x14
 #define SUNIV_NDMA_DRQ_TYPE_LIMIT		(0x17 + 1)
 
 /** Normal DMA register layout **/
@@ -63,6 +64,8 @@
 
 #define SUNIV_NDMA_CFG_CONT_MODE		BIT(29)
 #define SUNIV_NDMA_CFG_WAIT_STATE(n)		((n) << 26)
+/* wait state 3 is 8 cycles */
+#define SUNIV_NDMA_CFG_USB_WAIT			SUNIV_NDMA_CFG_WAIT_STATE(3)
 
 /** Dedicated DMA register values **/
 
@@ -176,6 +179,8 @@ struct sun4i_dma_config {
 
 	u8 ndma_drq_sdram;
 	u8 ddma_drq_sdram;
+	u8 ndma_drq_usb;
+	u32 ndma_usb_cfg;
 
 	u8 max_burst;
 	bool has_reset;
@@ -1012,6 +1017,14 @@ sun4i_dma_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 			return NULL; /* TODO: should we free everything? */
 
 		promise->cfg |= endpoints;
+		/*
+		 * The request line of the USB controller falls too late for
+		 * the engine: without wait cycles, it moves one word more
+		 * than the FIFO takes.
+		 */
+		if (!vchan->is_dedicated && priv->cfg->ndma_usb_cfg &&
+		    vchan->endpoint == priv->cfg->ndma_drq_usb)
+			promise->cfg |= priv->cfg->ndma_usb_cfg;
 		promise->para = para;
 
 		/* Then add it to the contract */
@@ -1459,6 +1472,8 @@ static struct sun4i_dma_config suniv_f1c100s_dma_cfg = {
 
 	.ndma_drq_sdram		= SUNIV_NDMA_DRQ_TYPE_SDRAM,
 	.ddma_drq_sdram		= SUNIV_DDMA_DRQ_TYPE_SDRAM,
+	.ndma_drq_usb		= SUNIV_NDMA_DRQ_TYPE_USB,
+	.ndma_usb_cfg		= SUNIV_NDMA_CFG_USB_WAIT,
 
 	.max_burst		= SUNIV_MAX_BURST,
 	.has_reset		= true,

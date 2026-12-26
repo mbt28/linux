@@ -103,9 +103,13 @@ is out, test them again, and send them on that base.
     stop
   - net (cdc_ncm): the receive buffer is shifted by NET_IP_ALIGN, which
     takes a USB DMA transfer off its word alignment
-- **Written, not on a pushed branch yet:** the capture high-pass filter
-  of the F1C100s codec, TV plug detection for the F1C100s and D1/T113 TV
-  encoders, and the 3D comb filter of the TV decoder (for series 15).
+- **Three more candidates, one commit each on `sunxi-7.4`:**
+  - `f1c200s-codec-hpf`: the capture high-pass filter of the F1C100s
+    codec (ASoC)
+  - `sunxi-tv-detect`: TV plug detection for the F1C100s and D1/T113 TV
+    encoders (drm-misc); not confirmed with a TV yet
+  - `suniv-tvd-comb3d`: the 3D comb filter of the TV decoder, for
+    series 15 (media)
 - **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
   0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
   patch yet.

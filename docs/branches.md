@@ -49,6 +49,9 @@ the branch is deleted.
   in host mode (off by default) and a `cdc_ncm` receive buffer fix.
   Board-tested on 2026-12-26; the F1C200s image builds it until these
   commits are in `sunxi-7.4`.
+- `f1c200s-codec-hpf`, `sunxi-tv-detect`, `suniv-tvd-comb3d`: one commit
+  each on `sunxi-7.4`, see [upstream.md](upstream.md). No image builds
+  them.
 
 **Upstream branches** (`upstream/NN-topic`) hold patch series for
 mainline, exactly as they are mailed.

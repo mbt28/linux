@@ -43,6 +43,12 @@ change.
 **Work branches** prepare something that is not ready for the product
 branch. They are short-lived: once their commits are in a product branch,
 the branch is deleted.
+- `f1c200s-usbdma`: `f1c200s` plus the USB work for the F1C200s: the FIFO
+  table that fits the 2 KiB of FIFO RAM, four host fixes for bulk
+  endpoints that share a hardware endpoint, three `sun4i-dma` fixes, DMA
+  in host mode (off by default) and a `cdc_ncm` receive buffer fix.
+  Board-tested on 2026-12-26; the F1C200s image builds it until these
+  commits are in `sunxi-7.4`.
 
 **Upstream branches** (`upstream/NN-topic`) hold patch series for
 mainline, exactly as they are mailed.

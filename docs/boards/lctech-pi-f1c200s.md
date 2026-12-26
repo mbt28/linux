@@ -13,13 +13,16 @@
 ## Hardware blocks and their drivers
 
 What the chip can do comes from the F1C200s User Manual V1.2. The rest was
-checked against v7.4 and `sunxi-7.4` on 2026-12-25. The tests ran on
-v7.4-rc7 or earlier; v7.4 itself has not booted on this board yet.
+checked against v7.4 and `sunxi-7.4` on 2026-12-25, and updated on
+2026-12-26 for the USB work in `f1c200s-usbdma`, the branch the product
+image builds now. The tests ran on v7.4-rc7 or earlier; v7.4 itself has
+not booted on this board yet.
 
 - **Mainline:** the first mainline release that has the block for this
   chip, driver and device tree. "No" means only our branch has it, or
   nobody does; the status tells which.
-- **Status** is about `sunxi-7.4` and this board:
+- **Status** is about `sunxi-7.4` and this board. The notes say where
+  another branch has more:
   - Tested: what the board uses of it works
   - Partial: part of it works; the notes say what does not
   - Not tested: driver and device tree are there, nobody has tried it
@@ -29,20 +32,20 @@ v7.4-rc7 or earlier; v7.4 itself has not booted on this board yet.
 |---|---|---|---|---|---|
 | CPU | ARM926EJ-S | `cpufreq-dt` | CPU 5.0, no OPPs | Tested | 408-792 MHz table is product only, see CPU speed |
 | Clocks and resets (CCU) | 6 PLLs, gates and resets for every block | `ccu-suniv-f1c100s` | 5.0 | Tested | The CSI clock is defined at 0x120; the manual has it at 0x134 (0x120 is the TV encoder clock). Also wrong in mainline |
-| DMA | 4 normal + 4 dedicated channels | `sun4i-dma` | 6.14 | Tested | Interrupt bit fix in series 02 |
+| DMA | 4 normal + 4 dedicated channels | `sun4i-dma` | 6.14 | Tested | Interrupt bit fix in series 02. Three fixes for normal channels on a USB endpoint are in `f1c200s-usbdma`: old interrupt flags, wait cycles for the request line, and a clean-up after a stop |
 | Timers, watchdog | 3 timers, watchdog up to 16 s | `timer-sun4i`, `sunxi_wdt` | 5.0 | Tested | The watchdog does the reboot |
 | Panel output (TCON) | RGB 24/18/16-bit up to 1280x720@60; serial RGB, CCIR656, i80; dithering | `sun4i-drm` | No | Partial | Tested: 16-bit RGB at 800x480. Missing: serial RGB, CCIR656 and i80 |
 | Display backend (DEBE) | 4 layers up to 2048x2048, alpha, colour key, palette, hardware cursor, write-back | `sun4i-drm` | No | Tested | Colour encoding and range too |
 | Display frontend (DEFE) | Scaling 1/16x to 32x, YUV input, write-back | `sun4i-drm` | No | Tested | Also a memory-to-memory scaler (series 18) |
 | De-interlacer | NV12 up to 720x576 | `suniv-di` | No | Tested | Module clock 148.5 MHz; at 297 MHz it puts stray pixels on the interpolated lines |
-| Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p, 288p. Monochrome written, not tested. No plug detection |
-| Composite in (TV decoder) | 2 inputs, NTSC and PAL, 3D comb filter | `suniv-tvd` | No | Tested | The reverse camera. 3D comb filter off on purpose: with the 6.18 driver it corrupted the page cache |
+| Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p, 288p. Monochrome written, not tested. Plug detection is written but not in `sunxi-7.4`: the DAC senses the load, a test with a TV is still open |
+| Composite in (TV decoder) | 2 inputs, NTSC and PAL, 3D comb filter | `suniv-tvd` | No | Tested | The reverse camera. No 3D comb filter in `sunxi-7.4`. It corrupted memory in the 6.18 driver because it needs two field buffers, not one. A version with both, off by default, is written and tested on a still picture; not with a camera or NTSC yet |
 | Video engine (0x1663) | Decodes MPEG-1/2/4, H.263, H.264, JPEG; encodes JPEG | `cedrus` | No | Tested | All of these, plus Sorenson Spark and rotation. JPEG encoder and rotation are built from register traces |
 | Camera input (CSI) | 8-bit parallel, CCIR656 | `sun4i-csi` | No | Missing | The register layout matches the driver. Needs a variant, a device tree node and the clock fix above |
-| Audio codec | Stereo DAC up to 192 kHz, one mono ADC; microphone, line and FM inputs; AGC | `sun4i-codec` | 6.14 | Partial | Tested: headphone output, microphone. Line and FM inputs not tested; no AGC or high-pass filter. Both directions share one clock family (44.1 or 48 kHz) |
+| Audio codec | Stereo DAC up to 192 kHz, one mono ADC; microphone, line and FM inputs; AGC | `sun4i-codec` | 6.14 | Partial | Tested: headphone output, microphone. Line and FM inputs not tested. The capture high-pass filter is written and tested with tones, but not in `sunxi-7.4`. No AGC. Both directions share one clock family (44.1 or 48 kHz) |
 | I2S/PCM | 2 channels in and out, 16-24 bit, up to 192 kHz | `sun4i-i2s` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
 | S/PDIF out (OWA) | Transmitter only, 16-24 bit | `sun4i-spdif` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
-| USB OTG | High speed, host or device, 3 TX + 3 RX endpoints | `musb-sunxi` | 6.4 | Tested | Host mode. PIO only: DMA was slower and broke wired CarPlay |
+| USB OTG | High speed, host or device, 3 TX + 3 RX endpoints, 2 KiB of FIFO RAM, DMA | `musb-sunxi` | 6.4 | Partial | Tested: host mode with a phone (CarPlay, usbmux), PIO. The FIFO table of mainline and `sunxi-7.4` is larger than the FIFO RAM: heavy traffic on several endpoints at once damages packets. `f1c200s-usbdma` has a table that fits, four fixes for bulk endpoints that share one hardware endpoint (the table needs them: without them the phone's network link stalls for 5 s at a time), and DMA in host mode, off by default. DMA passed the stress tests in both directions, and made CarPlay no faster |
 | SD/MMC | 2 controllers: SD 2.0, SDIO 2.0, eMMC 4.41 | `sunxi-mmc` | 5.19 | Partial | Tested: SD card on MMC0. MMC1 not tested |
 | SPI | 2 controllers, controller or target | `spi-sun6i` | 5.19 | Tested | SPI0: on-board NAND. SPI1: ESP32 Wi-Fi, with DMA (series 03). No target mode |
 | UART | 3, with DMA; IrDA | `8250_dw` | 5.0 | Partial | Tested: UART1 (console), UART0 (ESP32 Bluetooth). UART2 not tested. No DMA in the device tree, no IrDA |
@@ -70,6 +73,13 @@ These were measured on the board:
   recovers.
 - **DMA channels:** NDMA channels arbitrate by index. Device-to-memory
   transfers take the high channels, so the audio DAC keeps priority.
+- **USB FIFO RAM:** 2 KiB for all endpoints together. The FIFOs lie in
+  the order of the table, and a packet loaded past the end of one lands
+  in the next.
+- **USB TX flush:** FLUSHFIFO alone removes a packet that is ready to
+  send. A packet that is still being loaded, as after a DMA transfer
+  stopped inside it, only goes with FLUSHFIFO and TXPKTRDY together, and
+  FIFONOTEMPTY does not show it.
 
 ## Memory
 
@@ -100,5 +110,8 @@ snd_soc_core.prealloc_buffer_size_kbytes=64 cma=28M
 ```
 
 - `ttyS0` is UART1 on PA2/PA3, through the on-board USB serial.
+- `musb_hdrc.use_dma=0` keeps USB on PIO. With `f1c200s-usbdma`,
+  `musb_hdrc.use_dma=1 musb_hdrc.sunxi_dma=3` turns DMA on in host mode
+  (1: receive only, 2: send only).
 - `prealloc_buffer_size_kbytes=64` keeps the audio DMA buffers from
   taking 1 MiB of CMA at boot.

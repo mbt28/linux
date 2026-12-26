@@ -53,7 +53,7 @@ the console with both deasserted.
 | Display (sun4i DRM) | Writeback captures compared pixel by pixel with the expected picture; panel and TV output checked by eye |
 | TV decoder and encoder | Encoder output looped into the decoder; colour bars measured in each standard |
 | Audio | Playback and capture at both clock families (44.1 and 48 kHz) at the same time |
-| USB | iPhone in host mode (CarPlay, usbmux, ipheth), each patch tested with and without |
+| USB | iPhone in host mode (CarPlay, usbmux, ipheth), each patch tested with and without. For the controller itself: a second computer as the device, bulk data looped back and compared in both directions at once, with stalls, short packets and cancelled transfers, with and without DMA |
 | Memory | `cma_alloc` failures, page cache refaults, a pattern test for DRAM changes |
 | Unbind/bind | `echo <dev> > unbind; echo <dev> > bind` for every new driver, and kill loops for leaks |
 

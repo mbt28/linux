@@ -6,7 +6,7 @@ mainline from them.
 
 | Board | SoC | Kernel in use | Next |
 |---|---|---|---|
-| Lctech Pi F1C200s with an 800x480 panel | F1C200s (ARM926, suniv) | `f1c200s-usbdma` (v7.4-rc7), in LEHU-OS | `sunxi-7.4` |
+| Lctech Pi F1C200s with an 800x480 panel | F1C200s (ARM926, suniv) | tag `f1c200s-usbdma-rc7` (v7.4-rc7), in LEHU-OS | `sunxi-7.4` |
 | F133-B car head unit | F133-B / D1s (RISC-V C906, sun20i) | `sunxi-7.4` on v7.4-rc7, on the test unit | `sunxi-7.4` on v7.4 |
 | Alientek ATK-DLT113IS | T113-i (Cortex-A7, sun8i R528) | 6.18.42 with patches (mbt28/f1c200s-linux) | `sunxi-7.4` |
 
@@ -24,11 +24,11 @@ branches below.
 |---|---|---|
 | `docs` | This documentation; the default branch | Documentation only, no kernel code |
 | `master` | Mainline Linux, untouched | Updated only from torvalds/linux ("Sync fork") |
-| `sunxi-7.4` | v7.4 plus the 22 upstream series and the patches of all three boards, 126 commits | Product branch of all boards; tagged before each rebase |
+| `sunxi-7.4` | v7.4 plus the 22 upstream series, the patches of all three boards and the USB work for the F1C200s, 140 commits | Product branch of all boards; tagged before each rebase |
 | `f1c200s` | v7.4-rc7 plus the 22 upstream series and the F1C200s product commits | What LEHU-OS built until 2026-12-26; goes when LEHU-OS builds `sunxi-7.4` |
-| `f1c200s-usbdma` | `f1c200s` plus 11 commits of USB work: a FIFO table that fits the chip, host fixes, DMA in host mode | What LEHU-OS builds today, by commit; goes when these commits are in `sunxi-7.4` |
+| `f1c200s-usbdma-rc7` (tag) | `f1c200s` plus 11 commits of USB work: a FIFO table that fits the chip, host fixes, DMA in host mode | What LEHU-OS builds today, by commit. The same 11 commits are in `sunxi-7.4` |
 | `f133b` | v7.3.6 plus the F133-B patches | The F133-B kernel before 7.4; goes with it |
-| `f1c200s-codec-hpf`, `sunxi-tv-detect`, `suniv-tvd-comb3d` | Work: one commit each on `sunxi-7.4`: the codec's capture high-pass filter, TV plug detection, the TV decoder's 3D comb filter | Go into `sunxi-7.4` after their tests, then deleted |
+| `sunxi-tv-detect` | Work: TV plug detection, one commit. Does not work on the F1C200s, not tested on the T113 | Stays until it works or is given up |
 | `upstream/01-…` to `upstream/22-…` | One branch per patch series for mainline, on v7.4-rc6 | The commits as mailed |
 
 Stable bases (v7.3.6) come from the stable tree (git.kernel.org

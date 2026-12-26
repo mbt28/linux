@@ -31,7 +31,7 @@ They are marked "vendor-binary".
 | 0011 bounded VLD busy poll | replaced: 05 | |
 | 0012-0014 ESP32 on SPI1 and UART0, SPI1 DMA (board DT) | port | ESP32 Wi-Fi/Bluetooth wiring |
 | 0015 SPI DMA burst limit | replaced: 03 | |
-| 0016-0017 MUSB DMA through the DDMA | not ported | Slower than PIO and breaks wired CarPlay. `f1c200s-usbdma` does it with normal DMA channels instead |
+| 0016-0017 MUSB DMA through the DDMA | not ported | Slower than PIO and breaks wired CarPlay. `sunxi-7.4` does it with normal DMA channels instead |
 | 0018 MUSB host PIO fallback | replaced: 04 | |
 | 0019 DDMA interrupt bit on suniv | replaced: 02 | |
 | 0020 cedrus MV column buffers freed in buf_cleanup | replaced: 05 | |

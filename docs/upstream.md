@@ -87,11 +87,13 @@ is out, test them again, and send them on that base.
 - **Series 04 must change before it is sent.** Its table of 3 TX and 3 RX
   endpoints with 512 bytes each asks for 3136 bytes, and the chip has
   2 KiB of FIFO RAM (mainline's table of 5 endpoints has the same fault).
-  `f1c200s-usbdma` has the table that fits. That table puts all bulk OUT
+  `sunxi-7.4` has the table that fits, as a fix on top of the commit of
+  series 04; in the series it has to be folded in. That table puts all bulk OUT
   endpoints of a device on hardware endpoint 1, which shows three faults
   in the MUSB host code and one in how the glue flushes a TX FIFO, so
   the fixes for those have to go first.
-- **New candidates on `f1c200s-usbdma`**, not yet split into series:
+- **New candidates on `sunxi-7.4`** (the 11 commits of the USB work, also in
+  the tag `f1c200s-usbdma-rc7`), not yet split into series:
   - usb (musb host): the NAK timeout of a bulk OUT endpoint is never
     cleared; a transfer that was put aside after a NAK timeout starts
     again at its first byte; unlinking a waiting URB takes the endpoint
@@ -103,13 +105,15 @@ is out, test them again, and send them on that base.
     stop
   - net (cdc_ncm): the receive buffer is shifted by NET_IP_ALIGN, which
     takes a USB DMA transfer off its word alignment
-- **Three more candidates, one commit each on `sunxi-7.4`:**
-  - `f1c200s-codec-hpf`: the capture high-pass filter of the F1C100s
-    codec (ASoC)
-  - `sunxi-tv-detect`: TV plug detection for the F1C100s and D1/T113 TV
-    encoders (drm-misc); not confirmed with a TV yet
-  - `suniv-tvd-comb3d`: the 3D comb filter of the TV decoder, for
-    series 15 (media)
+- **More candidates on `sunxi-7.4`:**
+  - the capture high-pass filter of the F1C100s codec (ASoC)
+  - the 3D comb filter of the TV decoder, for series 15 (media)
+  - the video PLL rate in the composite overlay of the Lctech Pi: a fix
+    for series 16, to be folded in. Without it no TV locks to the
+    output
+- **Not a candidate yet:** TV plug detection (`sunxi-tv-detect`). On the
+  F1C100s the detector does not tell a TV from no TV; on the D1/T113 it
+  is not tested.
 - **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
   0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
   patch yet.
@@ -137,7 +141,8 @@ is out, test them again, and send them on that base.
 Mainline supports both chips, so their fixes can go up too. None is
 ready yet. Candidates, all on `sunxi-7.4` (see [patches.md](patches.md)):
 - the D1/T113 TV encoder and composite output
-- the monochrome TV mode (also for the F1C200s)
+- the monochrome TV mode (also for the F1C200s, where it is tested on a
+  monochrome CRT with 625 and 525 lines)
 - the cedrus SRAM claim made optional and the video engine node
 - the D1 G2D rotation (sun8i-rotate)
 - the D1 mixer fixes (cursor and second plane, register writes in

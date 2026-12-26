@@ -5,8 +5,9 @@
   touch.
 - **Device tree:** in tree. `suniv-f1c200s-lctech-pi.dts` is the bare
   board (upstream); `suniv-f1c200s-lctech-pi-lehu.dts` is the head unit.
-- **Branch:** `f1c200s` (v7.4-rc7), board-tested with LEHU on 2026-12-19 and
-  built by LEHU-OS. `sunxi-7.4` has the same patches on v7.4 and replaces
+- **Branch:** `f1c200s` (v7.4-rc7), board-tested with LEHU on 2026-12-19.
+  LEHU-OS builds the tag `f1c200s-usbdma-rc7`, which is that branch plus
+  the USB work. `sunxi-7.4` has the same patches on v7.4 and replaces
   it after a board test. [patches.md](../patches.md) says what happened to
   the patches of the 6.18 kernel.
 
@@ -14,9 +15,11 @@
 
 What the chip can do comes from the F1C200s User Manual V1.2. The rest was
 checked against v7.4 and `sunxi-7.4` on 2026-12-25, and updated on
-2026-12-26 for the USB work in `f1c200s-usbdma`, the branch the product
-image builds now. The tests ran on v7.4-rc7 or earlier; v7.4 itself has
-not booted on this board yet.
+2026-12-26 for the USB work, which is in `sunxi-7.4` since that day. The
+tests ran on v7.4-rc7 or earlier (the USB tests on the tag `f1c200s-usbdma-rc7`,
+which the product image builds). The composite output is the exception:
+it was tested on v7.4 (`sunxi-7.4`) on 2026-12-26, the first boot of
+v7.4 on this board.
 
 - **Mainline:** the first mainline release that has the block for this
   chip, driver and device tree. "No" means only our branch has it, or
@@ -32,20 +35,20 @@ not booted on this board yet.
 |---|---|---|---|---|---|
 | CPU | ARM926EJ-S | `cpufreq-dt` | CPU 5.0, no OPPs | Tested | 408-792 MHz table is product only, see CPU speed |
 | Clocks and resets (CCU) | 6 PLLs, gates and resets for every block | `ccu-suniv-f1c100s` | 5.0 | Tested | The CSI clock is defined at 0x120; the manual has it at 0x134 (0x120 is the TV encoder clock). Also wrong in mainline |
-| DMA | 4 normal + 4 dedicated channels | `sun4i-dma` | 6.14 | Tested | Interrupt bit fix in series 02. Three fixes for normal channels on a USB endpoint are in `f1c200s-usbdma`: old interrupt flags, wait cycles for the request line, and a clean-up after a stop |
+| DMA | 4 normal + 4 dedicated channels | `sun4i-dma` | 6.14 | Tested | Interrupt bit fix in series 02. Three fixes for normal channels on a USB endpoint: old interrupt flags, wait cycles for the request line, and a clean-up after a stop |
 | Timers, watchdog | 3 timers, watchdog up to 16 s | `timer-sun4i`, `sunxi_wdt` | 5.0 | Tested | The watchdog does the reboot |
 | Panel output (TCON) | RGB 24/18/16-bit up to 1280x720@60; serial RGB, CCIR656, i80; dithering | `sun4i-drm` | No | Partial | Tested: 16-bit RGB at 800x480. Missing: serial RGB, CCIR656 and i80 |
 | Display backend (DEBE) | 4 layers up to 2048x2048, alpha, colour key, palette, hardware cursor, write-back | `sun4i-drm` | No | Tested | Colour encoding and range too |
 | Display frontend (DEFE) | Scaling 1/16x to 32x, YUV input, write-back | `sun4i-drm` | No | Tested | Also a memory-to-memory scaler (series 18) |
 | De-interlacer | NV12 up to 720x576 | `suniv-di` | No | Tested | Module clock 148.5 MHz; at 297 MHz it puts stray pixels on the interpolated lines |
-| Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, NTSC-443, PAL, PAL-M, PAL-N, PAL-60, 240p, 288p. Monochrome written, not tested. Plug detection is on `sunxi-tv-detect`, not in `sunxi-7.4`: the DAC senses the load, a test with a TV is still open |
-| Composite in (TV decoder) | 2 inputs, NTSC and PAL, 3D comb filter | `suniv-tvd` | No | Tested | The reverse camera. No 3D comb filter in `sunxi-7.4`. It corrupted memory in the 6.18 driver because it needs two field buffers, not one. A version with both, off by default, is on `suniv-tvd-comb3d`, tested on a still picture; not with a camera or NTSC yet |
+| Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested on a monochrome CRT: PAL, NTSC, monochrome with 625 and with 525 lines, and 288p and 240p in colour and monochrome. Tested through the TV decoder only: NTSC-443, PAL-M, PAL-N, PAL-60. The overlay sets the video PLL to 297 MHz; without that the line rate is 7.4 % low and no TV locks. No plug detection: the detector answers the same with and without a TV, so the commit on `sunxi-tv-detect` reports a connected TV as missing and is not in `sunxi-7.4` |
+| Composite in (TV decoder) | 2 inputs, NTSC and PAL, 3D comb filter | `suniv-tvd` | No | Tested | The reverse camera. The 3D comb filter is off by default (control `comb_filter_3d`); it needs two field buffers, and with only one it corrupted memory in the 6.18 driver. Tested on a still picture; not with a camera or NTSC yet |
 | Video engine (0x1663) | Decodes MPEG-1/2/4, H.263, H.264, JPEG; encodes JPEG | `cedrus` | No | Tested | All of these, plus Sorenson Spark and rotation. JPEG encoder and rotation are built from register traces |
 | Camera input (CSI) | 8-bit parallel, CCIR656 | `sun4i-csi` | No | Missing | The register layout matches the driver. Needs a variant, a device tree node and the clock fix above |
-| Audio codec | Stereo DAC up to 192 kHz, one mono ADC; microphone, line and FM inputs; AGC | `sun4i-codec` | 6.14 | Partial | Tested: headphone output, microphone. Line and FM inputs not tested. The capture high-pass filter is on `f1c200s-codec-hpf`, tested with tones, not in `sunxi-7.4`. No AGC. Both directions share one clock family (44.1 or 48 kHz) |
+| Audio codec | Stereo DAC up to 192 kHz, one mono ADC; microphone, line and FM inputs; AGC | `sun4i-codec` | 6.14 | Partial | Tested: headphone output, microphone. Line and FM inputs not tested. The capture high-pass filter is tested with tones and with speech. No AGC. Both directions share one clock family (44.1 or 48 kHz) |
 | I2S/PCM | 2 channels in and out, 16-24 bit, up to 192 kHz | `sun4i-i2s` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
 | S/PDIF out (OWA) | Transmitter only, 16-24 bit | `sun4i-spdif` | No | Missing | The register layout matches the A31 variant. Needs a device tree node and a test |
-| USB OTG | High speed, host or device, 3 TX + 3 RX endpoints, 2 KiB of FIFO RAM, DMA | `musb-sunxi` | 6.4 | Partial | Tested by PIO: host mode with a phone (CarPlay, usbmux), and device mode against a computer. Fault: the FIFO tables of mainline (5 endpoints) and `sunxi-7.4` (3) ask for more than the FIFO RAM, and the addresses wrap. The receive FIFO of endpoint 2 shares its last 64 bytes with endpoint 0, so in host mode a control request during a bulk IN transfer damages both (measured with the `sunxi-7.4` table; mainline's is the same for these endpoints). `f1c200s-usbdma` has a table that fits. With it both bulk OUT endpoints of a phone share hardware endpoint 1, and that needs the branch's four host fixes, three in the MUSB core and one for how this controller flushes a TX FIFO: with the table alone the phone's network link stalled for 5 s at a time. The branch also has DMA in host mode, off by default; it passed the stress tests in both directions and made CarPlay no faster. No DMA in device mode: the first DMA driver failed there, the new one is host only |
+| USB OTG | High speed, host or device, 3 TX + 3 RX endpoints, 2 KiB of FIFO RAM, DMA | `musb-sunxi` | 6.4 | Tested | Host mode with a phone (CarPlay, usbmux) and device mode against a computer, by PIO. The FIFO table fits the 2 KiB of FIFO RAM. Mainline's table of 5 endpoints does not: the addresses wrap, the receive FIFO of endpoint 2 shares its last 64 bytes with endpoint 0, and in host mode a control request during a bulk IN transfer damages both (measured with our earlier table of 3 endpoints, which is the same for these). With the table that fits, both bulk OUT endpoints of a phone share hardware endpoint 1. That needs four host fixes, three in the MUSB core and one for how this controller flushes a TX FIFO: with the table alone the phone's network link stalled for 5 s at a time. DMA in host mode is there and off by default; it passed the stress tests in both directions and made CarPlay no faster. No DMA in device mode: the first DMA driver failed there, the new one is host only |
 | SD/MMC | 2 controllers: SD 2.0, SDIO 2.0, eMMC 4.41 | `sunxi-mmc` | 5.19 | Partial | Tested: SD card on MMC0. MMC1 not tested |
 | SPI | 2 controllers, controller or target | `spi-sun6i` | 5.19 | Tested | SPI0: on-board NAND. SPI1: ESP32 Wi-Fi, with DMA (series 03). No target mode |
 | UART | 3, with DMA; IrDA | `8250_dw` | 5.0 | Partial | Tested: UART1 (console), UART0 (ESP32 Bluetooth). UART2 not tested. No DMA in the device tree, no IrDA |
@@ -110,8 +113,8 @@ snd_soc_core.prealloc_buffer_size_kbytes=64 cma=28M
 ```
 
 - `ttyS0` is UART1 on PA2/PA3, through the on-board USB serial.
-- `musb_hdrc.use_dma=0` keeps USB on PIO. With `f1c200s-usbdma`,
+- `musb_hdrc.use_dma=0` keeps USB on PIO.
   `musb_hdrc.use_dma=1 musb_hdrc.sunxi_dma=3` turns DMA on in host mode
-  (1: receive only, 2: send only).
+  (1: receive only, 2: send only); it needs `CONFIG_USB_SUNXI_DMA`.
 - `prealloc_buffer_size_kbytes=64` keeps the audio DMA buffers from
   taking 1 MiB of CMA at boot.

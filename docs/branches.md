@@ -38,20 +38,33 @@ board, which it replaces.
 the F1C200s product commits (board-tested with LEHU on 2026-12-19), the
 F133-B patches and the DLT113IS patches and device trees. It moved to
 v7.4 on 2026-12-25: all 125 patches applied without a conflict or a
-change.
+change. On 2026-12-26 the 11 commits of the USB work for the F1C200s
+were added on top, picked from the work branch `f1c200s-usbdma` without
+a conflict; they
+were board-tested on that branch (v7.4-rc7), not on v7.4. The same day
+brought three more commits: the capture high-pass filter of the F1C200s
+codec, the 3D comb filter of its TV decoder (both from work branches),
+and a fix for its composite overlay, which did not set the video PLL.
 
 **Work branches** prepare something that is not ready for the product
 branch. They are short-lived: once their commits are in a product branch,
 the branch is deleted.
+- `sunxi-tv-detect`: TV plug detection, one commit on an older
+  `sunxi-7.4`. On the F1C200s the detector gives the same answer with and
+  without a TV (tested with a CRT on 2026-12-26), so the commit would
+  report a connected TV as missing. Not tested on the T113.
+
+Three work branches ended on 2026-12-27, with their commits in
+`sunxi-7.4`:
 - `f1c200s-usbdma`: `f1c200s` plus the USB work for the F1C200s: the FIFO
   table that fits the 2 KiB of FIFO RAM, four host fixes for bulk
   endpoints that share a hardware endpoint, three `sun4i-dma` fixes, DMA
   in host mode (off by default) and a `cdc_ncm` receive buffer fix.
-  Board-tested on 2026-12-26; the F1C200s image builds it until these
-  commits are in `sunxi-7.4`.
-- `f1c200s-codec-hpf`, `sunxi-tv-detect`, `suniv-tvd-comb3d`: one commit
-  each on `sunxi-7.4`, see [upstream.md](upstream.md). No image builds
-  them.
+  Board-tested on 2026-12-26. Its last commit is kept as the tag
+  `f1c200s-usbdma-rc7`, because the F1C200s image builds that commit
+  until it builds `sunxi-7.4`.
+- `f1c200s-codec-hpf` and `suniv-tvd-comb3d`: the capture high-pass
+  filter and the 3D comb filter, one commit each.
 
 **Upstream branches** (`upstream/NN-topic`) hold patch series for
 mainline, exactly as they are mailed.
@@ -79,7 +92,7 @@ mainline, exactly as they are mailed.
 | `sunxi-<version>` | `sunxi-7.4` | Product branch of all boards |
 | `<board>` | `f133b` | Older product branch of one board |
 | `upstream/NN-<topic>` | `upstream/05-media-cedrus` | Series for mainline |
-| `<branch>-<base>` (tag) | `sunxi-7.4-rc7`, `f133b-7.3.6` | Product state before a rebase |
+| `<branch>-<base>` (tag) | `sunxi-7.4-rc7`, `f133b-7.3.6`, `f1c200s-usbdma-rc7` | Product state before a rebase, or the last state of a deleted branch that an image still builds |
 | `upstream/NN-<topic>-vN` (tag) | `upstream/05-media-cedrus-v1` | Series version as mailed |
 
 ## Commits

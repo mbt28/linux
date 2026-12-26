@@ -970,6 +970,14 @@ int cdc_ncm_bind_common(struct usbnet *dev, struct usb_interface *intf, u8 data_
 		dev_info(&intf->dev, "NDP will be placed at end of frame for this device.");
 	}
 
+	/*
+	 * A receive buffer holds a block of datagrams, and each datagram is
+	 * copied out of it. A shift of the buffer by NET_IP_ALIGN aligns
+	 * nothing, but it keeps host controllers that need a word-aligned
+	 * buffer for DMA from using it.
+	 */
+	set_bit(EVENT_NO_IP_ALIGN, &dev->flags);
+
 	/* override ethtool_ops */
 	dev->net->ethtool_ops = &cdc_ncm_ethtool_ops;
 

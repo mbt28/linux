@@ -243,6 +243,8 @@
 			phy-names = "usb";
 			extcon = <&usbphy 0>;
 			allwinner,sram = <&otg_sram 1>;
+			dmas = <&dma SUN4I_DMA_NORMAL 0x14>;
+			dma-names = "rx-tx";
 			status = "disabled";
 		};
 

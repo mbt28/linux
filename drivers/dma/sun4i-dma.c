@@ -408,6 +408,18 @@ static int sun4i_dma_irq_bit_pchan(struct sun4i_dma_dev *priv, int bit)
 	return priv->cfg->ndma_nr_max_channels + ((bit - 16) >> 1);
 }
 
+/*
+ * A transfer that is terminated just as it ends leaves its flags behind. The
+ * next transfer on that channel would then end the moment it starts.
+ */
+static void clear_pchan_interrupt(struct sun4i_dma_dev *priv,
+				  struct sun4i_dma_pchan *pchan)
+{
+	int bit = sun4i_dma_pchan_irq_bit(priv, pchan - priv->pchans);
+
+	writel_relaxed(3 << bit, priv->base + SUN4I_DMA_IRQ_PENDING_STATUS_REG);
+}
+
 static void set_pchan_interrupt(struct sun4i_dma_dev *priv,
 				struct sun4i_dma_pchan *pchan,
 				int half, int end)
@@ -500,6 +512,7 @@ static int __execute_vchan_pending(struct sun4i_dma_dev *priv,
 	if (promise) {
 		vchan->contract = contract;
 		vchan->pchan = pchan;
+		clear_pchan_interrupt(priv, pchan);
 		set_pchan_interrupt(priv, pchan, contract->use_half_int, 1);
 		configure_pchan(pchan, promise);
 	}

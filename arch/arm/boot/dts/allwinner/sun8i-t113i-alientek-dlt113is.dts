@@ -161,6 +161,34 @@
 			clock-names = "bus", "mod", "top", "mbus";
 			resets = <&ccu RST_BUS_TVD>, <&ccu RST_BUS_TVD_TOP>;
 		};
+
+		/*
+		 * The SoC's analog audio codec. Its line outputs feed the two
+		 * speaker amplifiers (HT6872, enable on PG15).
+		 *
+		 * The DAC clock can only divide its parents, so both audio
+		 * PLLs are set here: pll-audio0 = 22.5792 MHz (44.1 kHz
+		 * family), pll-audio1 = 3072 MHz, /5 = 614.4 MHz, which the
+		 * DAC divides by 25 to 24.576 MHz (48 kHz family).
+		 */
+		codec: audio-codec@2030000 {
+			compatible = "allwinner,sun20i-d1-codec";
+			reg = <0x2030000 0x1000>;
+			interrupts = <SOC_PERIPHERAL_IRQ(25) IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_AUDIO>, <&ccu CLK_AUDIO_DAC>;
+			clock-names = "apb", "codec";
+			resets = <&ccu RST_BUS_AUDIO>;
+			dmas = <&dma 7>, <&dma 7>;
+			dma-names = "rx", "tx";
+			assigned-clocks = <&ccu CLK_PLL_AUDIO0_4X>,
+					  <&ccu CLK_PLL_AUDIO1>,
+					  <&ccu CLK_PLL_AUDIO1_DIV5>;
+			assigned-clock-rates = <90316800>, <3072000000>,
+					       <614400000>;
+			allwinner,audio-routing = "Speaker", "LINEOUT";
+			allwinner,pa-gpios = <&pio 6 15 GPIO_ACTIVE_HIGH>; /* PG15 */
+			#sound-dai-cells = <0>;
+		};
 	};
 };
 

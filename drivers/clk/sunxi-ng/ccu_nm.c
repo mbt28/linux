@@ -125,6 +125,16 @@ static int ccu_nm_determine_rate(struct clk_hw *hw,
 	if (nm->common.features & CCU_FEATURE_FIXED_POSTDIV)
 		req->rate *= nm->fixed_post_div;
 
+	/*
+	 * The rates of the sigma-delta table are known to work, also where
+	 * the divider brings the output below the minimum rate.
+	 */
+	if (ccu_sdm_helper_has_rate(&nm->common, &nm->sdm, req->rate)) {
+		if (nm->common.features & CCU_FEATURE_FIXED_POSTDIV)
+			req->rate /= nm->fixed_post_div;
+		return 0;
+	}
+
 	if (req->rate < nm->min_rate) {
 		req->rate = nm->min_rate;
 		if (nm->common.features & CCU_FEATURE_FIXED_POSTDIV)
@@ -140,12 +150,6 @@ static int ccu_nm_determine_rate(struct clk_hw *hw,
 	}
 
 	if (ccu_frac_helper_has_rate(&nm->common, &nm->frac, req->rate)) {
-		if (nm->common.features & CCU_FEATURE_FIXED_POSTDIV)
-			req->rate /= nm->fixed_post_div;
-		return 0;
-	}
-
-	if (ccu_sdm_helper_has_rate(&nm->common, &nm->sdm, req->rate)) {
 		if (nm->common.features & CCU_FEATURE_FIXED_POSTDIV)
 			req->rate /= nm->fixed_post_div;
 		return 0;

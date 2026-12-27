@@ -301,6 +301,11 @@
 		reset-gpios = <&pio 6 14 GPIO_ACTIVE_LOW>; /* PG14 GMAC_RSTn_L */
 		reset-assert-us = <10000>;
 		reset-deassert-us = <30000>;
+		/*
+		 * At 1 Gbit/s the board sends with delays of 0.6 to 1.95 ns
+		 * only (measured), and 1.95 ns is the default of rgmii-id.
+		 */
+		tx-internal-delay-ps = <1200>;
 	};
 };
 
@@ -391,6 +396,11 @@
 		pins = "PG4", "PG5";
 		function = "uart5";
 	};
+};
+
+/* With the default of 20 mA nothing the board sends at 1 Gbit/s arrives */
+&rgmii_pe_pins {
+	drive-strength = <40>;
 };
 
 &sid {

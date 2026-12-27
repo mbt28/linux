@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/allwinner,sun20i-d1-tvd.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Allwinner D1 TV Decoder
+
+maintainers:
+  - Mehmet Tekbaş <btekbas@gmail.com>
+
+description:
+  The TV decoder of the Allwinner D1, D1s and T113 digitises a composite
+  video (CVBS) signal from one of its two analog inputs, TVIN0 and TVIN1,
+  decodes PAL or NTSC and writes the frames to memory. The inputs are
+  dedicated pins, without a pin multiplexer. The analog front end has a
+  register block of its own, TVD_TOP. The module clock must run at 27 MHz.
+
+properties:
+  compatible:
+    const: allwinner,sun20i-d1-tvd
+
+  reg:
+    items:
+      - description: The decoder (TVD0)
+      - description: The analog front end (TVD_TOP)
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: Bus clock of the decoder
+      - description: Module clock
+      - description: Bus clock of the analog front end
+      - description: MBUS clock
+
+  clock-names:
+    items:
+      - const: bus
+      - const: mod
+      - const: top
+      - const: mbus
+
+  resets:
+    items:
+      - description: Reset of the decoder
+      - description: Reset of the analog front end
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/sun20i-d1-ccu.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/reset/sun20i-d1-ccu.h>
+
+    video-decoder@5c01000 {
+        compatible = "allwinner,sun20i-d1-tvd";
+        reg = <0x5c01000 0x1000>, <0x5c00000 0x1000>;
+        interrupts = <GIC_SPI 107 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&ccu CLK_BUS_TVD>, <&ccu CLK_TVD>,
+                 <&ccu CLK_BUS_TVD_TOP>, <&ccu CLK_MBUS_TVIN>;
+        clock-names = "bus", "mod", "top", "mbus";
+        resets = <&ccu RST_BUS_TVD>, <&ccu RST_BUS_TVD_TOP>;
+    };
+
+...

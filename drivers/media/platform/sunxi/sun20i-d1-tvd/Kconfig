@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_SUN20I_D1_TVD
+	tristate "Allwinner D1/T113 TV decoder"
+	depends on V4L_PLATFORM_DRIVERS
+	depends on VIDEO_DEV && COMMON_CLK && RESET_CONTROLLER && HAS_DMA
+	depends on ARCH_SUNXI || COMPILE_TEST
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Capture driver for the composite video (CVBS) decoder of the
+	  Allwinner D1, D1s and T113, with two inputs and PAL and NTSC.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called sun20i-d1-tvd.

@@ -7,4 +7,5 @@ obj-y		+= sun8i-a83t-mipi-csi2/
 obj-y		+= sun8i-di/
 obj-y		+= sun8i-rotate/
 obj-y		+= suniv-di/
+obj-y		+= sun20i-d1-tvd/
 obj-y		+= suniv-tvd/

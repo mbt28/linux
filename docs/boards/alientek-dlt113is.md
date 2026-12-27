@@ -5,7 +5,7 @@
 - **Storage:** eMMC and a TF card.
 - **Device tree:** in tree on `sunxi-7.4`, on mainline's `sun8i-t113s.dtsi`. There are three variants: plain,
   `-lvds` and `-composite`.
-- **Branch:** `sunxi-7.4`. It booted on this board on 2026-12-27 (console, eMMC, Ethernet at 100 Mbit/s, composite out);
+- **Branch:** `sunxi-7.4`. It booted on this board on 2026-12-27 (console, eMMC, Ethernet at 1 Gbit/s, composite out);
   the other blocks are not tested on 7.4 yet.
   The image in use has 6.18.42 with the 17 patches in the OS repo
   (`patches/linux-dlt113is`), and the test results below are from that kernel.
@@ -34,7 +34,7 @@ the 6.18.42 image, except where 7.4 is named.
 | LVDS | Single link to 1366x768, dual link to 1920x1080 | `sun4i-drm` | No | Not tested | Kuba Szczodrzyński's series plus a D-PHY fix. No panel attached |
 | MIPI DSI | 4 lanes, up to 1920x1200@60 | `sun6i-dsi` | 6.3 | Not enabled | Tested on the F133-B. No DSI panel described here |
 | Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, PAL, 240p, 288p. Monochrome written, not tested. Plug detection tested on 7.4: "disconnected" with nothing on the output, "connected" with a cable to the board's own video input |
-| Composite in (TV decoder) | 2 inputs, 3D comb filter | `sun20i-d1-tvd` (work branch) | No | Partial | Not in `sunxi-7.4` yet. Tested on 7.4: PAL from an F1C200s, NTSC from the board's own TV output, input selection. Not tested: 4:2:2, a signal on the second input. No 3D comb filter |
+| Composite in (TV decoder) | 2 inputs, 3D comb filter | `sun20i-d1-tvd` (work branch) | No | Partial | Not in `sunxi-7.4` yet. Tested on 7.4: PAL from an F1C200s, NTSC from the board's own TV output in 4:2:0 and 4:2:2, input selection. Not tested: a signal on the second input. No 3D comb filter |
 | Camera input (CSI) | 8-bit parallel, BT656, BT601 | - | No | Missing | - |
 | Display engine (DE2) | Mixers with alpha blending, scaling and write-back | `sun8i-mixer` | 6.3 | Tested | YCbCr planes for composite. No write-back |
 | De-interlacer (DI) | Up to 2048x1280 | - | No | Missing | `sun8i-di` has no D1/T113 support |
@@ -46,7 +46,7 @@ the 6.18.42 image, except where 7.4 is named.
 | S/PDIF (OWA) | Digital sound output | `sun4i-spdif` | No | Missing | No D1/T113 variant or node |
 | USB | 1 OTG port, 1 host port | `musb-sunxi`, EHCI/OHCI | 6.3 | Tested | OTG as a network gadget, host port with the on-board hub |
 | SD/MMC | 3 controllers: SD 3.0, SDIO 3.0, eMMC 5.0 | `sunxi-mmc` | 6.3 | Partial | Tested: eMMC. The TF slot is not confirmed |
-| Ethernet (EMAC) | 10/100/1000, RGMII and RMII | `dwmac-sun8i` | 6.3 | Partial | YT8531C PHY described. Works at 100 Mbit/s. At 1 Gbit/s the board receives, but what it sends does not arrive: the RGMII delays in the device tree need a fix |
+| Ethernet (EMAC) | 10/100/1000, RGMII and RMII | `dwmac-sun8i` | 6.3 | Tested | YT8531C PHY. Tested on 7.4 at 1 Gbit/s: 100 MB in each direction unchanged, no lost pings. Sending at 1 Gbit/s needs the RGMII pins at 40 mA and a PHY transmit delay of 0.6 to 1.95 ns (measured); the device tree sets 1.2 ns. The 6.18.42 image lacks this fix and sends at 100 Mbit/s only |
 | CAN | 2 controllers, CAN 2.0A/B | `sun4i_can` | 6.6 | Not tested | - |
 | UART | 6 | `8250_dw` | 6.3 | Partial | Tested: UART0 (console). RS-485 on UART3 and UART4 not tested |
 | I2C (TWI) | 4 | `i2c-mv64xxx` | 6.3 | Not tested | Clock chip on I2C3; touch on I2C2, off with composite |

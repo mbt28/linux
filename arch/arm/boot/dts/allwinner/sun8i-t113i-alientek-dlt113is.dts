@@ -150,6 +150,17 @@
 				};
 			};
 		};
+
+		/* Composite (CVBS) in on the TV-IN sockets */
+		tvd: video-decoder@5c01000 {
+			compatible = "allwinner,sun20i-d1-tvd";
+			reg = <0x5c01000 0x1000>, <0x5c00000 0x1000>;
+			interrupts = <SOC_PERIPHERAL_IRQ(107) IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_TVD>, <&ccu CLK_TVD>,
+				 <&ccu CLK_BUS_TVD_TOP>, <&ccu CLK_MBUS_TVIN>;
+			clock-names = "bus", "mod", "top", "mbus";
+			resets = <&ccu RST_BUS_TVD>, <&ccu RST_BUS_TVD_TOP>;
+		};
 	};
 };
 

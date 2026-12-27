@@ -33,7 +33,7 @@ v7.3.6 or v7.4-rc7; v7.4 itself has not booted on the unit yet.
 | MIPI DSI | 4 lanes, up to 1920x1200@60 | `sun6i-dsi` | 6.3 | Tested | 600x1600 panel at 60 Hz. The TCON TOP clock fix (0003) is needed |
 | RGB, LVDS output | RGB and dual-link LVDS up to 1920x1080@60 | `sun4i-drm` | RGB 6.3, no LVDS | Not used | The unit has a DSI panel |
 | Composite out (TV encoder) | NTSC, PAL | `sun4i_tv` | No | Not used | Tested on the T113 board, which has the same block |
-| Composite in (TV decoder) | 2 inputs, 3D comb filter | - | No | Missing | `suniv-tvd` is for the F1C200s only |
+| Composite in (TV decoder) | 2 inputs, 3D comb filter | - | No | Missing | The driver on the work branch `sun20i-d1-tvd` fits this chip; no node for this board, not tested here |
 | Camera input (CSI) | 8-bit parallel, BT656, BT601 | - | No | Missing | - |
 | Display engine (DE2) | Mixers with alpha blending, scaling and write-back | `sun8i-mixer` | 6.3 | Tested | Hardware cursor and second plane are ours. No write-back |
 | De-interlacer (DI) | Up to 2048x1280 | - | No | Missing | `sun8i-di` has no D1 support |

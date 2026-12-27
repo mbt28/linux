@@ -80,7 +80,8 @@ The set has no patches numbered 0010 and 0036.
 
 All 17 are on `sunxi-7.4`, with the board's device trees. 0012 and
 0014-0016 are there through the F133-B patches and series 12 and 13. The
-board has not booted 7.4 yet.
+board booted `sunxi-7.4` for the first time on 2026-12-27, from an extra
+boot entry next to the 6.18.42 system.
 
 | Patch | State |
 |---|---|

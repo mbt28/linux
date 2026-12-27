@@ -111,9 +111,10 @@ is out, test them again, and send them on that base.
   - the video PLL rate in the composite overlay of the Lctech Pi: a fix
     for series 16, to be folded in. Without it no TV locks to the
     output
-- **Not a candidate yet:** TV plug detection (`sunxi-tv-detect`). On the
-  F1C100s the detector does not tell a TV from no TV; on the D1/T113 it
-  is not tested.
+  - TV plug detection, for series 16 (drm): tested on the F1C200s and
+    the T113 with a 75 Ohm load
+- **A candidate on a work branch:** the D1/T113 TV decoder driver
+  (`sun20i-d1-tvd`), a new media series once its tests are complete.
 - **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
   0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
   patch yet.

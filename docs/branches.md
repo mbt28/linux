@@ -45,14 +45,23 @@ were board-tested on that branch (v7.4-rc7), not on v7.4. The same day
 brought three more commits: the capture high-pass filter of the F1C200s
 codec, the 3D comb filter of its TV decoder (both from work branches),
 and a fix for its composite overlay, which did not set the video PLL.
+On 2026-12-27 TV plug detection followed, tested on the F1C200s and the
+T113: 141 commits.
 
 **Work branches** prepare something that is not ready for the product
 branch. They are short-lived: once their commits are in a product branch,
 the branch is deleted.
-- `sunxi-tv-detect`: TV plug detection, one commit on an older
-  `sunxi-7.4`. On the F1C200s the detector gives the same answer with and
-  without a TV (tested with a CRT on 2026-12-26), so the commit would
-  report a connected TV as missing. Not tested on the T113.
+- `sun20i-d1-tvd`: a capture driver for the TV decoder of the D1/T113,
+  with its binding and the node for the Alientek board, three commits on
+  `sunxi-7.4`. On the T113 it captures PAL from an F1C200s and NTSC from
+  the board's own TV output. Not tested: the 4:2:2 format, and a signal
+  on the second input.
+
+`sunxi-tv-detect` ended on 2026-12-27 with its commit in `sunxi-7.4`. Its
+first version reported a connected TV as missing on the F1C200s: it wrote
+the test pulse registers, which that chip does not have. A CRT with a
+high impedance input could not show this; the 75 Ohm video input of the
+T113 board as the load did.
 
 Three work branches ended on 2026-12-27, with their commits in
 `sunxi-7.4`:

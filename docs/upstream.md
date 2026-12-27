@@ -113,8 +113,8 @@ is out, test them again, and send them on that base.
     output
   - TV plug detection, for series 16 (drm): tested on the F1C200s and
     the T113 with a 75 Ohm load
-- **A candidate on a work branch:** the D1/T113 TV decoder driver
-  (`sun20i-d1-tvd`), a new media series once its tests are complete.
+  - the D1/T113 TV decoder driver with its binding: a new media
+    series. Tested on the T113: PAL, NTSC, 4:2:0, 4:2:2, both inputs
 - **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
   0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
   patch yet.

@@ -34,7 +34,7 @@ the 6.18.42 image, except where 7.4 is named.
 | LVDS | Single link to 1366x768, dual link to 1920x1080 | `sun4i-drm` | No | Not tested | Kuba Szczodrzyński's series plus a D-PHY fix. No panel attached |
 | MIPI DSI | 4 lanes, up to 1920x1200@60 | `sun6i-dsi` | 6.3 | Not enabled | Tested on the F133-B. No DSI panel described here |
 | Composite out (TV encoder) | NTSC, PAL; plug detection | `sun4i_tv` | No | Partial | Tested: NTSC, PAL, 240p, 288p. Monochrome written, not tested. Plug detection tested on 7.4: "disconnected" with nothing on the output, "connected" with a cable to the board's own video input |
-| Composite in (TV decoder) | 2 inputs, 3D comb filter | `sun20i-d1-tvd` (work branch) | No | Partial | Not in `sunxi-7.4` yet. Tested on 7.4: PAL from an F1C200s, NTSC from the board's own TV output in 4:2:0 and 4:2:2, input selection. Not tested: a signal on the second input. No 3D comb filter |
+| Composite in (TV decoder) | 2 inputs, 3D comb filter | `sun20i-d1-tvd` | No | Tested | Tested on 7.4: PAL from an F1C200s on both inputs, NTSC from the board's own TV output, 4:2:0 and 4:2:2. No 3D comb filter |
 | Camera input (CSI) | 8-bit parallel, BT656, BT601 | - | No | Missing | - |
 | Display engine (DE2) | Mixers with alpha blending, scaling and write-back | `sun8i-mixer` | 6.3 | Tested | YCbCr planes for composite. No write-back |
 | De-interlacer (DI) | Up to 2048x1280 | - | No | Missing | `sun8i-di` has no D1/T113 support |

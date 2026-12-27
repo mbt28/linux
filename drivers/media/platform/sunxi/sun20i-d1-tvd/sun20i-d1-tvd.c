@@ -19,6 +19,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -93,6 +94,8 @@
 #define TVD_STATUS_625_LINES		BIT(18)
 
 #define TVD_MOD_RATE			27000000
+/* the status is wrong for up to 200 ms after the decoder starts (measured) */
+#define TVD_SETTLE_MS			300
 #define TVD_WIDTH			720
 #define TVD_NUM_INPUTS			2
 #define TVD_STDS			(V4L2_STD_NTSC | V4L2_STD_PAL)
@@ -188,6 +191,8 @@ struct sun20i_tvd {
 	const struct tvd_std *std;
 	unsigned int input;
 	struct v4l2_pix_format fmt;
+	/* jiffies from which the status is valid */
+	unsigned long settled;
 
 	/* protects the buffers below, shared with the interrupt handler */
 	spinlock_t qlock;
@@ -268,6 +273,18 @@ static void tvd_setup_decoder(struct sun20i_tvd *tvd)
 	tvd_write(tvd, TVD_ENHANCE2, TVD_ENHANCE2_INIT);
 
 	tvd_write(tvd, TVD_EN, TVD_EN_DECODER);
+	tvd->settled = jiffies + msecs_to_jiffies(TVD_SETTLE_MS);
+}
+
+/* The lock status, once the decoder has had the time to find it */
+static u32 tvd_status(struct sun20i_tvd *tvd)
+{
+	unsigned long now = jiffies;
+
+	if (time_before(now, tvd->settled))
+		msleep(jiffies_to_msecs(tvd->settled - now));
+
+	return tvd_read(tvd, TVD_STATUS);
 }
 
 static int tvd_power_on(struct sun20i_tvd *tvd)
@@ -662,7 +679,7 @@ static int tvd_enum_input(struct file *file, void *priv,
 	if (inp->index != tvd->input)
 		return 0;
 
-	status = tvd_read(tvd, TVD_STATUS);
+	status = tvd_status(tvd);
 	if (status & TVD_STATUS_NO_SIGNAL)
 		inp->status |= V4L2_IN_ST_NO_SIGNAL;
 	if (!(status & TVD_STATUS_H_LOCK))
@@ -699,6 +716,7 @@ static int tvd_s_input(struct file *file, void *priv, unsigned int i)
 	tvd->input = i;
 	writel(FIELD_PREP(TVD_TOP_MAP_ADC_MAP, TVD_TOP_MAP_ADC_MAP_CVBS) |
 	       (i ? TVD_TOP_MAP_TVIN1 : 0), tvd->top + TVD_TOP_MAP);
+	tvd->settled = jiffies + msecs_to_jiffies(TVD_SETTLE_MS);
 
 	return 0;
 }
@@ -734,7 +752,7 @@ static int tvd_s_std(struct file *file, void *priv, v4l2_std_id id)
 static int tvd_querystd(struct file *file, void *priv, v4l2_std_id *std)
 {
 	struct sun20i_tvd *tvd = video_drvdata(file);
-	u32 status = tvd_read(tvd, TVD_STATUS);
+	u32 status = tvd_status(tvd);
 
 	if ((status & TVD_STATUS_NO_SIGNAL) || !(status & TVD_STATUS_V_LOCK))
 		*std = V4L2_STD_UNKNOWN;

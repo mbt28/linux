@@ -8,6 +8,7 @@
 
 #include <linux/clk.h>
 #include <linux/component.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -72,11 +73,17 @@
 #define SUN4I_TVE_DAC1_REG		0x024
 #define SUN4I_TVE_DAC1_AMPLITUDE(dac, x)	((x) << (dac * 8))
 
+#define SUN4I_TVE_DETECT_EN_REG		0x030
+#define SUN4I_TVE_DETECT_EN_DAC(dac)		BIT(dac)
+
 #define SUN4I_TVE_DETECT_STA_REG	0x038
-#define SUN4I_TVE_DETECT_STA_DAC(dac)		BIT((dac * 8))
+#define SUN4I_TVE_DETECT_STA_DAC(dac, sta)	(((sta) >> ((dac) * 8)) & 3)
 #define SUN4I_TVE_DETECT_STA_UNCONNECTED		0
 #define SUN4I_TVE_DETECT_STA_CONNECTED			1
-#define SUN4I_TVE_DETECT_STA_GROUND			2
+#define SUN4I_TVE_DETECT_STA_GROUND			3
+
+#define SUN4I_TVE_DETECT_DEBOUNCE_REG	0x03c
+#define SUN4I_TVE_DETECT_DEBOUNCE_DAC(dac, x)	((x) << ((dac) * 8))
 
 #define SUN4I_TVE_VSYNC_NUM_REG		0x104
 #define SUN4I_TVE_VSYNC_NUM_6_EQ_PULSES		BIT(0)
@@ -177,6 +184,11 @@ struct sun4i_tv_quirks {
 	u32	comp_chroma_gain;
 	/* replaces pal_color_gains, if set */
 	const struct color_gains	*pal_color_gains;
+	/*
+	 * The DAC can tell whether a TV loads its output. It compares the
+	 * picture itself, so there is a result only while the output is on.
+	 */
+	bool	detect_on_output;
 };
 
 struct sun4i_tv {
@@ -188,6 +200,9 @@ struct sun4i_tv {
 	struct clk		*clk;
 	struct regmap		*regs;
 	struct reset_control	*reset;
+	/* jiffies from which the load detection has a result */
+	unsigned long		detect_valid;
+	bool			enabled;
 
 	struct sun4i_drv	*drv;
 };
@@ -354,6 +369,12 @@ drm_encoder_to_sun4i_tv(struct drm_encoder *encoder)
 			    encoder);
 }
 
+static inline struct sun4i_tv *
+drm_connector_to_sun4i_tv(struct drm_connector *connector)
+{
+	return container_of(connector, struct sun4i_tv, connector);
+}
+
 static const struct tv_mode *
 sun4i_tv_find_tv_by_mode(unsigned int mode,
 			 const struct drm_display_mode *display_mode)
@@ -381,6 +402,8 @@ static void sun4i_tv_disable(struct drm_encoder *encoder,
 	struct sun4i_crtc *crtc = drm_crtc_to_sun4i_crtc(encoder->crtc);
 
 	DRM_DEBUG_DRIVER("Disabling the TV Output\n");
+
+	WRITE_ONCE(tv->enabled, false);
 
 	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
 			   SUN4I_TVE_EN_ENABLE,
@@ -521,6 +544,9 @@ static void sun4i_tv_enable(struct drm_encoder *encoder,
 	regmap_update_bits(tv->regs, SUN4I_TVE_EN_REG,
 			   SUN4I_TVE_EN_ENABLE,
 			   SUN4I_TVE_EN_ENABLE);
+
+	tv->detect_valid = jiffies + msecs_to_jiffies(500);
+	WRITE_ONCE(tv->enabled, true);
 }
 
 static const struct drm_encoder_funcs sun4i_tv_funcs = {
@@ -592,6 +618,54 @@ static void sun4i_tv_connector_reset(struct drm_connector *connector)
 }
 
 static const struct drm_connector_funcs sun4i_tv_comp_connector_funcs = {
+	.fill_modes		= drm_helper_probe_single_connector_modes,
+	.destroy		= drm_connector_cleanup,
+	.reset			= sun4i_tv_connector_reset,
+	.atomic_duplicate_state	= drm_atomic_helper_connector_duplicate_state,
+	.atomic_destroy_state	= drm_atomic_helper_connector_destroy_state,
+};
+
+/*
+ * The DAC compares the voltage on its output: with the 75 Ohm resistor of
+ * the board alone it is twice as high as with the 75 Ohm of a TV in
+ * parallel. Ten equal results make a new state.
+ */
+static void sun4i_tv_detect_init(struct sun4i_tv *tv)
+{
+	regmap_write(tv->regs, SUN4I_TVE_DETECT_DEBOUNCE_REG,
+		     SUN4I_TVE_DETECT_DEBOUNCE_DAC(0, 9));
+	regmap_write(tv->regs, SUN4I_TVE_DETECT_EN_REG,
+		     SUN4I_TVE_DETECT_EN_DAC(0));
+
+	tv->connector.polled = DRM_CONNECTOR_POLL_CONNECT |
+			       DRM_CONNECTOR_POLL_DISCONNECT;
+}
+
+static enum drm_connector_status
+sun4i_tv_comp_detect(struct drm_connector *connector, bool force)
+{
+	struct sun4i_tv *tv = drm_connector_to_sun4i_tv(connector);
+	u32 sta;
+
+	/* no result (yet): do not report a TV as missing */
+	if (!READ_ONCE(tv->enabled) || time_before(jiffies, tv->detect_valid))
+		return connector_status_unknown;
+
+	regmap_read(tv->regs, SUN4I_TVE_DETECT_STA_REG, &sta);
+
+	switch (SUN4I_TVE_DETECT_STA_DAC(0, sta)) {
+	case SUN4I_TVE_DETECT_STA_UNCONNECTED:
+		return connector_status_disconnected;
+	case SUN4I_TVE_DETECT_STA_CONNECTED:
+		return connector_status_connected;
+	default:
+		/* a short to ground */
+		return connector_status_unknown;
+	}
+}
+
+static const struct drm_connector_funcs sun4i_tv_comp_detect_connector_funcs = {
+	.detect			= sun4i_tv_comp_detect,
 	.fill_modes		= drm_helper_probe_single_connector_modes,
 	.destroy		= drm_connector_cleanup,
 	.reset			= sun4i_tv_connector_reset,
@@ -676,6 +750,8 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 	drm_connector_helper_add(&tv->connector,
 				 &sun4i_tv_comp_connector_helper_funcs);
 	ret = drm_connector_init(drm, &tv->connector,
+				 tv->quirks->detect_on_output ?
+				 &sun4i_tv_comp_detect_connector_funcs :
 				 &sun4i_tv_comp_connector_funcs,
 				 DRM_MODE_CONNECTOR_Composite);
 	if (ret) {
@@ -684,6 +760,8 @@ static int sun4i_tv_bind(struct device *dev, struct device *master,
 		goto err_cleanup_encoder;
 	}
 	tv->connector.interlace_allowed = true;
+	if (tv->quirks->detect_on_output)
+		sun4i_tv_detect_init(tv);
 
 	drm_connector_attach_encoder(&tv->connector, &tv->encoder);
 
@@ -750,6 +828,7 @@ static const struct sun4i_tv_quirks suniv_f1c100s_tv_quirks = {
 	.comp_chroma_gain	= SUN4I_TVE_CHROMA_COMP_GAIN_100,
 	/* with the A10 gains, PAL has about 25 % more colour than NTSC */
 	.pal_color_gains	= &suniv_f1c100s_pal_color_gains,
+	.detect_on_output	= true,
 };
 
 static const struct of_device_id sun4i_tv_of_table[] = {

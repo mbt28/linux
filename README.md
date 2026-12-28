@@ -28,7 +28,7 @@ branches below.
 | `f1c200s` | v7.4-rc7 plus the 22 upstream series and the F1C200s product commits | What LEHU-OS built until 2026-12-26; goes when LEHU-OS builds `sunxi-7.4` |
 | `f1c200s-usbdma-rc7` (tag) | `f1c200s` plus 11 commits of USB work: a FIFO table that fits the chip, host fixes, DMA in host mode | What LEHU-OS builds today, by commit. The same 11 commits are in `sunxi-7.4` |
 | `f133b` | v7.3.6 plus the F133-B patches | The F133-B kernel before 7.4; goes with it |
-| `upstream/01-…` to `upstream/22-…` | One branch per patch series for mainline, on v7.4-rc6 | The commits as mailed |
+| `upstream/01-…` to `upstream/24-…` | One branch per patch series for mainline, on v7.4-rc6 | The commits as mailed |
 
 Stable bases (v7.3.6) come from the stable tree (git.kernel.org
 stable/linux.git); their tags are pushed here too.
@@ -45,7 +45,7 @@ kernel. Each step also drops the patches mainline has merged by then.
 - [docs/branches.md](docs/branches.md): branch rules, syncing, moving to a new kernel
 - [docs/building.md](docs/building.md): toolchains and build commands for each board
 - [docs/testing.md](docs/testing.md): how changes are tested before they are used or sent
-- [docs/upstream.md](docs/upstream.md): the 22 series, what mainline has merged meanwhile, and what is left before sending
+- [docs/upstream.md](docs/upstream.md): the 24 series, what mainline has merged meanwhile, and what is left before sending
 - [docs/patches.md](docs/patches.md): porting the 6.18 product patches: which a series replaces, which are ported, which are not
 - Boards, each with a table of every hardware block, its driver and its
   support status:

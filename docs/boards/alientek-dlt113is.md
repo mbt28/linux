@@ -5,10 +5,15 @@
 - **Storage:** eMMC and a TF card.
 - **Device tree:** in tree on `sunxi-7.4`, on mainline's `sun8i-t113s.dtsi`. There are three variants: plain,
   `-lvds` and `-composite`.
-- **Branch:** `sunxi-7.4`. It booted on this board on 2026-12-27 (console, eMMC, Ethernet at 1 Gbit/s, composite out);
-  the other blocks are not tested on 7.4 yet.
-  The image in use has 6.18.42 with the 17 patches in the OS repo
-  (`patches/linux-dlt113is`), and the test results below are from that kernel.
+- **Branch:** `sunxi-7.4`. The board's eMMC boots it by default since
+  2026-12-27. Tested on it: console, eMMC, Ethernet at 1 Gbit/s,
+  composite out and in, the video engine, the speakers, Bluetooth, and
+  LEHU without a phone (see "LEHU on 7.4" below). The other blocks are
+  not tested on 7.4 yet.
+  The 6.18.42 system with the 17 patches in the OS repo
+  (`patches/linux-dlt113is`) is still on the eMMC as a second boot
+  entry, and the test results below are from that kernel unless they
+  say 7.4.
 
 ## Hardware blocks and their drivers
 
@@ -40,7 +45,7 @@ the 6.18.42 image, except where 7.4 is named.
 | De-interlacer (DI) | Up to 2048x1280 | - | No | Missing | `sun8i-di` has no D1/T113 support |
 | 2D engine (G2D) | Rotation, scaling, blending, colour conversion | `sun8i-rotate` | No | Not tested | Rotation only; tested on the F133-B |
 | Video engine | Decodes H.265, H.264, H.263, MPEG-1/2/4, VC-1, JPEG up to 1080p; encodes JPEG | `cedrus` | Driver 5.17, no node | Partial | Tested: H.264, H.265 and MPEG-2, bit-exact; 1080p H.264 at 105 fps, H.265 at 153 fps; JPEG with 4:2:0 output (4:2:2 and 4:4:4 are converted). Missing: MPEG-1/4, H.263, VC-1, JPEG encoding |
-| Audio codec | Stereo DAC, ADCs; microphone, line and FM inputs | `sun4i-codec` | No | Not enabled | The driver covers playback on the F133-B. This board has no node for it yet, so no sound |
+| Audio codec | Stereo DAC, ADCs; microphone, line and FM inputs | `sun4i-codec` | No | Partial | Tested on 7.4: playback on the two speaker amplifiers (line outputs, amplifier enable on PG15), 48 kHz and 44.1 kHz at the right rate. The driver has only the line outputs: no headphone socket, no microphones, no line or FM input |
 | I2S/PCM | 2 interfaces, TDM up to 16 channels | `sun4i-i2s` | 6.3 | Not enabled | - |
 | Digital microphones (DMIC) | Up to 8 | `sun50i-dmic` | 6.3 | Not enabled | - |
 | S/PDIF (OWA) | Digital sound output | `sun4i-spdif` | No | Missing | No D1/T113 variant or node |
@@ -92,6 +97,28 @@ video=Composite-1:720x480ie,tv_mode=Mono
 ```
 
 The same "TV mode" property of the connector switches it at run time.
+
+## LEHU on 7.4
+
+Tested on 2026-12-27 with the installed LEHU, over SSH, without a phone:
+
+- The UI comes up on the composite output; its display test runs
+  without errors.
+- LEHU finds the video engine by itself (it is `/dev/video2` on 7.4;
+  `/dev/video0` is the rotation core and `/dev/video1` the TV decoder).
+  H.264 and H.265 at 720x480 and 60 frames a second: no frame dropped.
+- Both inputs of the TV decoder open and stream. No camera was
+  connected.
+- Bluetooth is up. The speakers play.
+
+Not tested: CarPlay and Android Auto with a phone, a camera picture in
+LEHU. Missing: a driver for the board's Wi-Fi chip, so no wireless
+CarPlay.
+
+The kernel needs options that `sunxi_defconfig` of 7.4 no longer turns
+on: `IPV6` (CarPlay's sockets), `UHID` (Bluetooth keyboards),
+`USB_IPHETH` and the HID vendor drivers. They are in the board's
+fragment (see [building.md](../building.md)).
 
 ## Video engine
 

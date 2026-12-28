@@ -24,7 +24,7 @@ branches below.
 |---|---|---|
 | `docs` | This documentation; the default branch | Documentation only, no kernel code |
 | `master` | Mainline Linux, untouched | Updated only from torvalds/linux ("Sync fork") |
-| `sunxi-7.4` | v7.4 plus the 22 upstream series, the patches of all three boards and the USB work for the F1C200s, 145 commits | Product branch of all boards; tagged before each rebase |
+| `sunxi-7.4` | v7.4 plus the 22 upstream series, the patches of all three boards and the USB work for the F1C200s, 149 commits | Product branch of all boards; tagged before each rebase |
 | `f1c200s` | v7.4-rc7 plus the 22 upstream series and the F1C200s product commits | What LEHU-OS built until 2026-12-26; goes when LEHU-OS builds `sunxi-7.4` |
 | `f1c200s-usbdma-rc7` (tag) | `f1c200s` plus 11 commits of USB work: a FIFO table that fits the chip, host fixes, DMA in host mode | What LEHU-OS builds today, by commit. The same 11 commits are in `sunxi-7.4` |
 | `f133b` | v7.3.6 plus the F133-B patches | The F133-B kernel before 7.4; goes with it |

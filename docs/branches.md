@@ -48,7 +48,10 @@ and a fix for its composite overlay, which did not set the video PLL.
 On 2026-12-27 TV plug detection followed, tested on the F1C200s and the
 T113, a fix for gigabit Ethernet on the T113 board, and a capture
 driver for the TV decoder of the D1/T113 with its binding and the node
-for the Alientek board: 145 commits.
+for the Alientek board. On 2026-12-28 four more: a wait for the status
+of that decoder to settle, the binding and the Alientek node of the
+D1/T113 audio codec, and a clock fix for 44.1 kHz audio on the D1 and
+T113: 149 commits.
 
 **Work branches** prepare something that is not ready for the product
 branch. They are short-lived: once their commits are in a product branch,

@@ -115,6 +115,12 @@ is out, test them again, and send them on that base.
     the T113 with a 75 Ohm load
   - the D1/T113 TV decoder driver with its binding: a new media
     series. Tested on the T113: PAL, NTSC, 4:2:0, 4:2:2, both inputs
+  - a clock fix for the D1/T113 audio PLL (clk, sunxi-ng): the
+    sigma-delta table rate for 44.1 kHz lies below the PLL's minimum
+    rate and was never set, so 44.1 kHz audio played at 43.9 kHz. The
+    bug is in mainline. Tested on the T113
+  - the binding entry for the D1 analog codec, to go with the codec
+    driver
 - **A clock bug, also in mainline:** the F1C100s CCU has the CSI clock at
   0x120. The manual has it at 0x134; 0x120 is the TV encoder clock. No
   patch yet.

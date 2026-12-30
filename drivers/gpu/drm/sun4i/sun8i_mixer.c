@@ -25,6 +25,7 @@
 #include <drm/drm_gem_dma_helper.h>
 #include <drm/drm_print.h>
 #include <drm/drm_probe_helper.h>
+#include <drm/drm_vblank.h>
 
 #include "sun4i_drv.h"
 #include "sun8i_mixer.h"
@@ -651,6 +652,7 @@ static void sun8i_mixer_wq_apply(struct sun8i_mixer *mixer)
 		writel(mixer->wq[i].val, mixer->base + mixer->wq[i].reg);
 	mixer->wq_len = 0;
 	mixer->wq_ready = false;
+	mixer->defer_queued = false;
 }
 
 static void sun8i_mixer_vblank(struct sunxi_engine *engine)
@@ -665,6 +667,68 @@ static void sun8i_mixer_vblank(struct sunxi_engine *engine)
 	if (mixer->wq_ready)
 		sun8i_mixer_wq_apply(mixer);
 	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+}
+
+/*
+ * Register writes outside a commit, while the CRTC runs: what the caller
+ * writes from here to sun8i_mixer_defer_end() is applied in one vblank
+ * interrupt. Written directly, it would reach the hardware mid-frame, and
+ * so would the commit waiting in the queue, which has to go first.
+ */
+void sun8i_mixer_defer_begin(struct sun8i_mixer *mixer)
+{
+	unsigned long flags;
+
+	if (!mixer->wq)
+		return;
+
+	mutex_lock(&mixer->defer_mutex);
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	mixer->defer_owner = current;
+	mixer->defer_len = 0;
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+}
+
+/* Returns once the writes are in the hardware. */
+void sun8i_mixer_defer_end(struct sun8i_mixer *mixer, struct drm_crtc *crtc)
+{
+	unsigned long flags;
+	bool queued;
+	int i;
+
+	if (!mixer->wq) {
+		drm_crtc_wait_one_vblank(crtc);
+		return;
+	}
+
+	spin_lock_irqsave(&mixer->wq_lock, flags);
+	mixer->defer_owner = NULL;
+	if (mixer->wq_len + mixer->defer_len > SUN8I_MIXER_WQ_LEN)
+		sun8i_mixer_wq_apply(mixer);
+	memcpy(&mixer->wq[mixer->wq_len], mixer->defer,
+	       mixer->defer_len * sizeof(*mixer->defer));
+	mixer->wq_len += mixer->defer_len;
+	mixer->defer_queued = true;
+	/* a commit being written takes them along when it is complete */
+	if (!mixer->wq_owner)
+		mixer->wq_ready = true;
+	spin_unlock_irqrestore(&mixer->wq_lock, flags);
+
+	/*
+	 * The interrupt counts the vblank before it applies the queue, and
+	 * a commit being written may miss the next one.
+	 */
+	for (i = 0; i < 3; i++) {
+		if (drm_crtc_wait_one_vblank(crtc))
+			break;
+		spin_lock_irqsave(&mixer->wq_lock, flags);
+		queued = mixer->defer_queued;
+		spin_unlock_irqrestore(&mixer->wq_lock, flags);
+		if (!queued)
+			break;
+	}
+
+	mutex_unlock(&mixer->defer_mutex);
 }
 
 static int sun8i_mixer_reg_read(void *ctx, unsigned int reg, unsigned int *val)
@@ -694,6 +758,14 @@ static int sun8i_mixer_reg_write(void *ctx, unsigned int reg, unsigned int val)
 	unsigned long flags;
 
 	spin_lock_irqsave(&mixer->wq_lock, flags);
+	if (mixer->defer_owner == current &&
+	    !WARN_ON_ONCE(mixer->defer_len == SUN8I_MIXER_DEFER_LEN)) {
+		mixer->defer[mixer->defer_len].reg = reg;
+		mixer->defer[mixer->defer_len].val = val;
+		mixer->defer_len++;
+		spin_unlock_irqrestore(&mixer->wq_lock, flags);
+		return 0;
+	}
 	if (mixer->wq_owner == current) {
 		if (mixer->wq_len < SUN8I_MIXER_WQ_LEN) {
 			mixer->wq[mixer->wq_len].reg = reg;
@@ -934,6 +1006,7 @@ static int sun8i_mixer_bind(struct device *dev, struct device *master,
 	if (mixer->cfg->live_regs) {
 		mixer->base = regs;
 		spin_lock_init(&mixer->wq_lock);
+		mutex_init(&mixer->defer_mutex);
 		mixer->wq = devm_kcalloc(dev, SUN8I_MIXER_WQ_LEN,
 					 sizeof(*mixer->wq), GFP_KERNEL);
 		if (!mixer->wq)

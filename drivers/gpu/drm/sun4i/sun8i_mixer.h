@@ -7,6 +7,7 @@
 #define _SUN8I_MIXER_H_
 
 #include <linux/clk.h>
+#include <linux/mutex.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
 #include <drm/drm_crtc.h>
@@ -239,6 +240,7 @@ struct sun8i_mixer_cfg {
 };
 
 #define SUN8I_MIXER_WQ_LEN	1024
+#define SUN8I_MIXER_DEFER_LEN	16
 
 struct sun8i_mixer_wq_entry {
 	u32	reg;
@@ -278,6 +280,13 @@ struct sun8i_mixer {
 	bool				wq_full_warned;
 	unsigned int			wq_len;
 	struct sun8i_mixer_wq_entry	*wq;
+
+	/* writes outside a commit that join the queue in one piece */
+	struct mutex			defer_mutex;
+	struct task_struct		*defer_owner;
+	bool				defer_queued;	/* not applied yet */
+	unsigned int			defer_len;
+	struct sun8i_mixer_wq_entry	defer[SUN8I_MIXER_DEFER_LEN];
 };
 
 enum {
@@ -368,4 +377,7 @@ sun8i_channel_base(struct sun8i_layer *layer)
 }
 
 int sun8i_mixer_drm_format_to_hw(u32 format, u32 *hw_format);
+void sun8i_mixer_defer_begin(struct sun8i_mixer *mixer);
+void sun8i_mixer_defer_end(struct sun8i_mixer *mixer, struct drm_crtc *crtc);
+
 #endif /* _SUN8I_MIXER_H_ */

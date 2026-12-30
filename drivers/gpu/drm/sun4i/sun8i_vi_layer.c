@@ -81,6 +81,8 @@ static void sun8i_vi_layer_cleanup_fb(struct drm_plane *plane,
 				      struct drm_plane_state *old_state)
 {
 	struct sun8i_layer *layer = plane_to_sun8i_layer(plane);
+	struct sun8i_mixer *mixer;
+	bool active;
 
 	/*
 	 * Not shown before (parked already), still (or again) showing, or
@@ -91,12 +93,22 @@ static void sun8i_vi_layer_cleanup_fb(struct drm_plane *plane,
 	    sun8i_vi_plane_on(&layer->sibling->plane))
 		return;
 
+	mixer = engine_to_sun8i_mixer(drm_crtc_to_sun4i_crtc(old_state->crtc)->engine);
+	/* a stopped CRTC has no vblank and reads no buffer */
+	active = old_state->crtc->state->active;
+
+	/*
+	 * In the vblank: resized mid-frame, the layer can stall the mixer,
+	 * and the display with it, until the next commit.
+	 */
+	if (active)
+		sun8i_mixer_defer_begin(mixer);
 	sun8i_vi_layer_park(layer);
 	regmap_write(layer->regs, SUN8I_MIXER_GLOBAL_DBUFF,
 		     SUN8I_MIXER_GLOBAL_DBUFF_ENABLE);
-	/* off the old buffer before it can be freed (a stopped CRTC reads none) */
-	if (old_state->crtc->state->active)
-		drm_crtc_wait_one_vblank(old_state->crtc);
+	/* off the old buffer before it can be freed */
+	if (active)
+		sun8i_mixer_defer_end(mixer, old_state->crtc);
 }
 
 static void sun8i_vi_layer_update_attributes(struct sun8i_layer *layer,
